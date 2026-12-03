@@ -75,6 +75,10 @@ model companies {
   payroll_runs            payroll_runs[]
   payslips                payslips[]
   piece_pays              piece_pays[]
+  meesho_orders           meesho_orders[]
+  meesho_order_payments   meesho_order_payments[]
+  meesho_ad_charges       meesho_ad_charges[]
+  meesho_uploads          meesho_uploads[]
 }
 
 model users {
@@ -896,4 +900,103 @@ model piece_pays {
 
   @@index([company_id, pay_date])
   @@index([employee_id])
+}
+
+// ── Online sales channels: Meesho ───────────────────────────────────────────
+// Uploaded from the seller's Meesho files (see modules/sales/channels). Each
+// upload replaces its rows by key, so re-uploading updates, never duplicates.
+
+// One row per Meesho sub-order, from the Orders file.
+model meesho_orders {
+  company_id     Int
+  companies      companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  // Text like 357351925992701763_1 -- never a number.
+  sub_order_no   String    @db.VarChar(40)
+  order_date     DateTime  @db.Date
+  // "Reason for Credit Entry": SHIPPED, DELIVERED, CANCELLED, RTO_COMPLETE...
+  status_raw     String    @db.VarChar(40)
+  is_ad          Boolean   @default(false)
+  catalog_id     String?   @db.VarChar(30)
+  customer_state String?   @db.VarChar(60)
+  product_name   String?
+  sku            String?   @db.VarChar(60)
+  size           String?   @db.VarChar(40)
+  quantity       Int       @default(1)
+  listed_price   Decimal?  @db.Decimal(12, 2)
+  // The real selling price that day (after offers).
+  sale_price     Decimal?  @db.Decimal(12, 2)
+  packet_id      String?   @db.VarChar(40)
+  created_at     DateTime? @default(now()) @db.Timestamp(6)
+  updated_at     DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([company_id, sub_order_no])
+  @@index([company_id, order_date])
+}
+
+// What Meesho pays per sub-order, from the Paid or Upcoming payment file.
+model meesho_order_payments {
+  company_id             Int
+  companies              companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sub_order_no           String    @db.VarChar(40)
+  order_date             DateTime? @db.Date
+  product_name           String?
+  sku                    String?   @db.VarChar(60)
+  is_ad                  Boolean   @default(false)
+  // "Live Order Status": fresher than the Orders file's status.
+  live_status            String?   @db.VarChar(40)
+  listing_price          Decimal?  @db.Decimal(12, 2)
+  // From the Paid file; an Upcoming file never turns it back to false.
+  is_paid                Boolean   @default(false)
+  // Null when Meesho says "unscheduled" (paid after delivery).
+  payment_date           DateTime? @db.Date
+  settlement             Decimal   @default(0) @db.Decimal(12, 2)
+  sale_amount            Decimal   @default(0) @db.Decimal(12, 2)
+  return_amount          Decimal   @default(0) @db.Decimal(12, 2)
+  shipping_charge        Decimal   @default(0) @db.Decimal(12, 2)
+  return_shipping_charge Decimal   @default(0) @db.Decimal(12, 2)
+  tcs                    Decimal   @default(0) @db.Decimal(12, 2)
+  tds                    Decimal   @default(0) @db.Decimal(12, 2)
+  created_at             DateTime? @default(now()) @db.Timestamp(6)
+  updated_at             DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([company_id, sub_order_no])
+  @@index([company_id, payment_date])
+}
+
+// Ad charges, from a payment file's Ads Cost sheet (stored positive).
+model meesho_ad_charges {
+  company_id         Int
+  companies          companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  // The day the ad ran ("Deduction Duration").
+  ad_date            DateTime  @db.Date
+  campaign_id        String    @db.VarChar(30)
+  // The day it is cut from a payment.
+  deduction_date     DateTime  @db.Date
+  ad_cost            Decimal   @default(0) @db.Decimal(12, 2)
+  credits            Decimal   @default(0) @db.Decimal(12, 2)
+  cost_after_credits Decimal   @default(0) @db.Decimal(12, 2)
+  gst                Decimal   @default(0) @db.Decimal(12, 2)
+  total_cost         Decimal   @default(0) @db.Decimal(12, 2)
+  // From the Paid file; an Upcoming file never turns it back to false.
+  is_deducted        Boolean   @default(false)
+  created_at         DateTime? @default(now()) @db.Timestamp(6)
+  updated_at         DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([company_id, ad_date, campaign_id, deduction_date])
+  @@index([company_id, deduction_date])
+}
+
+// A log of uploads: kind is orders, paid or upcoming.
+model meesho_uploads {
+  id           Int       @id @default(autoincrement())
+  company_id   Int
+  companies    companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  kind         String    @db.VarChar(20)
+  file_name    String    @db.VarChar(255)
+  rows_saved   Int
+  rows_skipped Int
+  uploaded_by  Int?
+  uploaded_at  DateTime  @default(now()) @db.Timestamp(6)
+
+  @@index([company_id, kind, uploaded_at])
 }

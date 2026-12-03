@@ -1,0 +1,103 @@
+const { Router } = require('express');
+const multer = require('multer');
+const asyncHandler = require('../../../middleware/asyncHandler');
+const { success } = require('../../../core/responses/apiResponse');
+const { parseCompanyId } = require('../../../utils/companyScope');
+const { ChannelError } = require('./errors');
+const meesho = require('./meesho/service');
+
+// Online sales channels (Meesho now; Flipkart and Amazon later). Mounted at
+// /sales/channels with the Sales permission. A channel is a service with
+// uploadOrders, uploadPayments, report and lastUploads: adding one means
+// adding its parser and service here, not new routes.
+//   POST /:channel/orders                 multipart "file"; ?preview=1 parses only
+//   POST /:channel/payments?kind=paid|upcoming   same
+//   GET  /:channel/report
+//   GET  /:channel/uploads                last upload of each kind
+const CHANNELS = { meesho };
+const COMING_SOON = { flipkart: 'Flipkart', amazon: 'Amazon' };
+
+const MAX_BYTES = 10 * 1024 * 1024;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BYTES, files: 1 },
+  fileFilter(req, file, cb) {
+    if (!/\.(csv|xlsx)$/i.test(file.originalname)) {
+      return cb(new ChannelError('Only .csv or .xlsx files can be uploaded'));
+    }
+    cb(null, true);
+  },
+});
+
+// The one uploaded file, with multer's errors in plain words.
+function singleFile(req, res, next) {
+  upload.single('file')(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      return next(new ChannelError(err.code === 'LIMIT_FILE_SIZE' ? 'The file is over 10 MB' : err.message));
+    }
+    if (err) return next(err);
+    if (!req.file) return next(new ChannelError('Choose a file to upload (form field "file")'));
+    next();
+  });
+}
+
+function channelOf(req) {
+  const name = String(req.params.channel).toLowerCase();
+  if (CHANNELS[name]) return CHANNELS[name];
+  if (COMING_SOON[name]) throw new ChannelError(`${COMING_SOON[name]} upload support will be added soon`);
+  throw new ChannelError(`Unknown sales channel: ${req.params.channel}`, 404);
+}
+
+function companyOf(req) {
+  const company_id = parseCompanyId(req.query.company_id);
+  if (!company_id) throw new ChannelError('company_id is required and must be a positive integer');
+  return company_id;
+}
+
+const preview = (req) => ['1', 'true'].includes(String(req.query.preview));
+
+const router = Router();
+
+router.post(
+  '/:channel/orders',
+  asyncHandler(async (req, res, next) => {
+    channelOf(req); // before reading the upload
+    companyOf(req);
+    next();
+  }),
+  singleFile,
+  asyncHandler(async (req, res) =>
+    success(res, await channelOf(req).uploadOrders(companyOf(req), req.auth?.userId, req.file, { preview: preview(req) }))
+  )
+);
+
+router.post(
+  '/:channel/payments',
+  asyncHandler(async (req, res, next) => {
+    channelOf(req);
+    companyOf(req);
+    next();
+  }),
+  singleFile,
+  asyncHandler(async (req, res) =>
+    success(
+      res,
+      await channelOf(req).uploadPayments(companyOf(req), req.auth?.userId, req.file, {
+        kind: String(req.query.kind ?? ''),
+        preview: preview(req),
+      })
+    )
+  )
+);
+
+router.get(
+  '/:channel/report',
+  asyncHandler(async (req, res) => success(res, await channelOf(req).report(companyOf(req))))
+);
+
+router.get(
+  '/:channel/uploads',
+  asyncHandler(async (req, res) => success(res, await channelOf(req).lastUploads(companyOf(req))))
+);
+
+module.exports = router;

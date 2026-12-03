@@ -13,6 +13,10 @@ router.get('/health', async (req, res) => {
   res.status(health.database.status === 'down' ? 503 : 200).json({ status, ...health });
 });
 
+// Public keep-alive for an uptime pinger: answers without touching the
+// database, so pinging keeps the server awake but lets Neon sleep.
+router.get('/ping', (req, res) => res.json({ status: 'ok' }));
+
 router.use('/v1', v1Routes);
 router.use('*', notFound);
 

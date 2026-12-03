@@ -1,0 +1,40 @@
+// How an upload combines with what's saved (pure: rows in, rows out). Rows
+// are keyed; an upload writes one row per key in the file, so uploading the
+// same file again updates instead of duplicating.
+
+const orderKey = (r) => r.sub_order_no;
+const adKey = (r) => `${r.ad_date}|${r.campaign_id}|${r.deduction_date}`;
+
+// Orders file rows replace the saved ones.
+function mergeOrders(_existing, incoming) {
+  return incoming.map((r) => ({ ...r }));
+}
+
+// A payment file's order rows. The Paid file marks them paid. The Upcoming
+// file marks them unpaid -- except one already paid, which keeps its paid
+// money and only takes the fresher live status.
+function mergePayments(existing, incoming, kind) {
+  return incoming.map((r) => {
+    const prev = existing.get(orderKey(r));
+    if (kind === 'upcoming' && prev?.is_paid) {
+      return { ...prev, live_status: r.live_status ?? prev.live_status };
+    }
+    return { ...r, is_paid: kind === 'paid' };
+  });
+}
+
+// Ad charges: deducted from the Paid file; an Upcoming file never undoes that.
+function mergeAds(existing, incoming, kind) {
+  return incoming.map((r) => {
+    const prev = existing.get(adKey(r));
+    if (kind === 'upcoming' && prev?.is_deducted) return { ...prev };
+    return { ...r, is_deducted: kind === 'paid' };
+  });
+}
+
+// Applies rows to an in-memory store (Map by key), as saving does.
+function applyRows(store, rows, key) {
+  for (const r of rows) store.set(key(r), r);
+}
+
+module.exports = { orderKey, adKey, mergeOrders, mergePayments, mergeAds, applyRows };
