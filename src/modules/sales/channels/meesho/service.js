@@ -6,7 +6,6 @@ const {
   parseAds,
   parseGst,
   detectKind,
-  unzip,
   paymentKindFromName,
   paymentKindFromRows,
 } = require('./parse');
@@ -271,30 +270,26 @@ async function uploadGst(company_id, user_id, file, { preview }) {
 const KIND_ORDER = ['orders', 'paid', 'upcoming', 'ads', 'gst'];
 
 // POST files: any of the seller's Meesho files at once -- the Orders CSV,
-// payment files (or Meesho's .zip of them), the Ads cost file, the GST
-// report. Each file's kind comes from its contents; a payment file is paid or
-// upcoming by its name, or by its payment dates. -> { files: [result or
-// { file_name, error }] }, one per file (a .zip's files each count).
+// payment files, the Ads cost file, the GST report (.xlsx or .csv only; a
+// .zip is refused: upload the files inside it). Each file's kind comes from
+// its contents; a payment file is paid or upcoming by its name, or by its
+// payment dates. -> { files: [result or { file_name, error }] }, one per file.
 async function uploadFiles(company_id, user_id, files, { preview }) {
-  const list = [];
-  for (const f of files) {
-    if (!/\.zip$/i.test(f.originalname)) {
-      list.push({ originalname: f.originalname, buffer: f.buffer });
-      continue;
-    }
-    try {
-      const inner = await unzip(f.buffer);
-      if (!inner.length) list.push({ originalname: f.originalname, error: 'No .xlsx or .csv files inside this .zip' });
-      for (const x of inner) list.push({ originalname: x.name, buffer: x.buffer, from_zip: f.originalname });
-    } catch (e) {
-      list.push({ originalname: f.originalname, error: e.message });
-    }
-  }
+  const list = files.map((f) =>
+    /\.(xlsx|csv)$/i.test(f.originalname)
+      ? { originalname: f.originalname, buffer: f.buffer }
+      : {
+          originalname: f.originalname,
+          error: /\.zip$/i.test(f.originalname)
+            ? 'Zip files are not accepted: open it and upload the .xlsx or .csv files inside.'
+            : 'Only .xlsx or .csv files can be uploaded.',
+        }
+  );
 
   // Each file's kind; errors are kept per file.
   const jobs = [];
   for (const f of list) {
-    const base = { file_name: f.originalname, ...(f.from_zip ? { from_zip: f.from_zip } : {}) };
+    const base = { file_name: f.originalname };
     if (f.error) {
       jobs.push({ base, error: f.error });
       continue;

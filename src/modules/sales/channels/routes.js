@@ -13,7 +13,7 @@ const meesho = require('./meesho/service');
 //   POST /:channel/orders                 multipart "file"; ?preview=1 parses only
 //   POST /:channel/payments?kind=paid|upcoming   same
 //   POST /:channel/ads                    the Ads cost file, same
-//   POST /:channel/files                  multipart "files" (up to 20, .zip too):
+//   POST /:channel/files                  multipart "files" (up to 20, .xlsx/.csv):
 //                                         any of the above and the GST report,
 //                                         each file's kind found from its contents
 //   GET  /:channel/report
@@ -35,14 +35,20 @@ const upload = multer({
   },
 });
 
-// Several files at once; .zip too (Meesho zips its payment and GST downloads).
+// Several files at once: .xlsx or .csv only (a .zip is refused: upload the
+// files inside it).
 const MAX_FILES = 20;
 const uploadMany = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_BYTES, files: MAX_FILES },
   fileFilter(req, file, cb) {
-    if (!/\.(csv|xlsx|zip)$/i.test(file.originalname)) {
-      return cb(new ChannelError(`${file.originalname}: only .csv, .xlsx or .zip files can be uploaded`));
+    if (/\.zip$/i.test(file.originalname)) {
+      return cb(
+        new ChannelError(`${file.originalname}: zip files are not accepted. Open it and upload the .xlsx or .csv files inside.`)
+      );
+    }
+    if (!/\.(csv|xlsx)$/i.test(file.originalname)) {
+      return cb(new ChannelError(`${file.originalname}: only .xlsx or .csv files can be uploaded`));
     }
     cb(null, true);
   },

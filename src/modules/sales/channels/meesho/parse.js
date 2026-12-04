@@ -1,5 +1,4 @@
 const ExcelJS = require('exceljs');
-const JSZip = require('jszip');
 const { ChannelError } = require('../errors');
 
 // Reads the seller's Meesho files into plain rows. Columns are found by
@@ -500,25 +499,6 @@ function paymentKindFromRows(orders, today = new Date().toISOString().slice(0, 1
   return orders.every((o) => o.payment_date && o.payment_date <= today) ? 'paid' : 'upcoming';
 }
 
-// A .zip (Meesho downloads payments and GST zipped) -> its .xlsx/.csv files
-// as [{ name, buffer }]; folders and Mac "._" files are left out.
-async function unzip(buffer) {
-  let zip;
-  try {
-    zip = await JSZip.loadAsync(buffer);
-  } catch {
-    throw new ChannelError("This .zip couldn't be opened");
-  }
-  const files = [];
-  for (const entry of Object.values(zip.files)) {
-    const name = entry.name.split('/').pop();
-    if (entry.dir || !name || name.startsWith('._') || entry.name.startsWith('__MACOSX')) continue;
-    if (!/\.(csv|xlsx)$/i.test(name)) continue;
-    files.push({ name, buffer: await entry.async('nodebuffer') });
-  }
-  return files;
-}
-
 // What a payment file's name says it is: 'paid', 'upcoming' or null.
 function paymentKindFromName(fileName) {
   const n = String(fileName ?? '').toUpperCase();
@@ -533,7 +513,6 @@ module.exports = {
   parseAds,
   parseGst,
   detectKind,
-  unzip,
   paymentKindFromName,
   paymentKindFromRows,
   isReturnFile,

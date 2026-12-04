@@ -5,8 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const ExcelJS = require('exceljs');
-const JSZip = require('jszip');
-const { detectKind, parseGst, paymentKindFromRows, unzip } = require('../src/modules/sales/channels/meesho/parse');
+const { detectKind, parseGst, paymentKindFromRows } = require('../src/modules/sales/channels/meesho/parse');
 const { gstSummary, joinOrders } = require('../src/modules/sales/channels/meesho/report');
 
 // ── Sample files, shaped like the seller's ──────────────────────────────────
@@ -60,13 +59,6 @@ const adsCsv = Buffer.from(
     '2026-11-26,2026-11-30,28175855,26.92,0,-26.92,-4.85,-31.77',
   ].join('\n')
 );
-async function zipOf(files) {
-  const z = new JSZip();
-  for (const [name, buf] of files) z.file(name, buf);
-  z.file('__MACOSX/._x.xlsx', 'junk');
-  z.file('readme.txt', 'not a data file');
-  return z.generateAsync({ type: 'nodebuffer' });
-}
 
 // ── Parsing and detection ───────────────────────────────────────────────────
 
@@ -103,11 +95,6 @@ test('a payment file without paid/upcoming in its name: decided by its dates', (
   assert.equal(paymentKindFromRows([{ payment_date: '2026-11-30' }], '2026-12-04'), 'paid');
   assert.equal(paymentKindFromRows([{ payment_date: '2026-12-09' }], '2026-12-04'), 'upcoming');
   assert.equal(paymentKindFromRows([{ payment_date: null }], '2026-12-04'), 'upcoming');
-});
-
-test("a .zip's .xlsx/.csv files are read; other files are left out", async () => {
-  const files = await unzip(await zipOf([['PREVIOUS_PAYMENT_2026.xlsx', await paymentXlsx('2026-11-30')], ['gst/tcs_sales.csv', gstCsv(GST_ROWS)]]));
-  assert.deepEqual(files.map((f) => f.name).sort(), ['PREVIOUS_PAYMENT_2026.xlsx', 'tcs_sales.csv']);
 });
 
 test('GST totals by rate and state; the state fills in for orders without one', () => {
@@ -178,8 +165,10 @@ const { uploadFiles } = require('../src/modules/sales/channels/meesho/service');
 
 async function allFiles() {
   return [
-    // A Meesho payment .zip with the GST report inside too.
-    { originalname: 'meesho_downloads.zip', buffer: await zipOf([['PREVIOUS_PAYMENT_2026-11.xlsx', await paymentXlsx('2026-11-30')], ['tcs_sales.csv', gstCsv(GST_ROWS)]]) },
+    { originalname: 'PREVIOUS_PAYMENT_2026-11.xlsx', buffer: await paymentXlsx('2026-11-30') },
+    { originalname: 'tcs_sales.csv', buffer: gstCsv(GST_ROWS) },
+    // A .zip is refused (upload the files inside it).
+    { originalname: 'meesho_downloads.zip', buffer: Buffer.from('PK') },
     { originalname: 'Ads_cost.csv', buffer: adsCsv },
     { originalname: 'people.csv', buffer: Buffer.from('name,age\nA,3') },
     { originalname: 'Orders_Nov.csv', buffer: ordersCsv },
@@ -195,12 +184,13 @@ test('one upload of all files: each read as the right kind, orders first', async
       ['PREVIOUS_PAYMENT_2026-11.xlsx', 'paid', 'ok'],
       ['Ads_cost.csv', 'ads', 'ok'],
       ['tcs_sales.csv', 'gst', 'ok'],
+      ['meesho_downloads.zip', null, 'error'],
       ['people.csv', null, 'error'],
     ]
   );
-  assert.equal(files[1].from_zip, 'meesho_downloads.zip');
   assert.equal(files[3].rows_found, 3);
-  assert.match(files[4].error, /Not a Meesho/);
+  assert.match(files[4].error, /Zip files are not accepted/);
+  assert.match(files[5].error, /Not a Meesho/);
   // A preview saves nothing.
   assert.equal(tables.meesho_orders.size, 0);
   assert.equal(uploads.length, 0);
