@@ -60,6 +60,8 @@ function joinOrders(orders, payments) {
       meesho_pays: p ? p.settlement : null,
       rto_lost_sale: status === 'RTO' ? sale : 0,
       rto_charge: status === 'RTO' && p ? p.return_shipping_charge : 0,
+      // Size and customer state are only in the Orders file.
+      in_orders_file: Boolean(o),
     };
   });
 }
@@ -166,21 +168,93 @@ function buildReport({ orders = [], payments = [], ads = [] }) {
       list: rto.map((r) => ({ sub_order_no: r.sub_order_no, date: r.date, product: r.product, size: r.size, sale_price: rs(r.sale_price), is_ad: r.is_ad, state: r.state })),
     },
     ad_vs_normal: [typeRow('Ad orders', adOrders), typeRow('Normal orders', rows.filter((r) => !r.is_ad))],
-    orders: rows.map((r) => ({
-      sub_order_no: r.sub_order_no,
-      date: r.date,
-      product: r.product,
-      sku: r.sku,
-      size: r.size,
-      state: r.state,
-      is_ad: r.is_ad,
-      status: r.status,
-      payment: r.payment,
-      payment_date: r.payment_date,
-      sale_price: rs(r.sale_price),
-      meesho_pays: r.meesho_pays === null ? null : rs(r.meesho_pays),
-    })),
+    // Every order, for app versions before the paged order list
+    // (GET /:channel/orders). Newer apps don't read it.
+    orders: rows.map(orderOut),
   };
 }
 
-module.exports = { buildReport, statusOf, paymentOf, joinOrders };
+// One order as the API sends it (rupees, not paise).
+function orderOut(r) {
+  return {
+    sub_order_no: r.sub_order_no,
+    date: r.date,
+    product: r.product,
+    sku: r.sku,
+    size: r.size,
+    state: r.state,
+    is_ad: r.is_ad,
+    status: r.status,
+    payment: r.payment,
+    payment_date: r.payment_date,
+    sale_price: rs(r.sale_price),
+    meesho_pays: r.meesho_pays === null ? null : rs(r.meesho_pays),
+    in_orders_file: r.in_orders_file,
+  };
+}
+
+const STATUS_ORDER = ['Delivered', 'Shipped', 'Cancelled', 'RTO', 'Needs check'];
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+// YYYY-MM-DD n days before/after ymd.
+function addDays(ymd, n) {
+  const d = new Date(`${ymd}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// One page of the order list, newest first (order date, then order no).
+// query: offset, limit (1-100, default 10), search (order no / product /
+// state), status, payment, type (ad|normal), from/to (YYYY-MM-DD, both
+// included) and today (the app's own date, for the Today / Week / Month
+// counts; the server's UTC date if missing).
+// Returns the page plus: total (matching orders), has_more, counts for the
+// date tabs (all, today, week = last 7 days, month = this month) after search
+// and filters, and the statuses / payments there are (for the filter sheet).
+function listOrders(rows, query = {}) {
+  const limit = Math.min(Math.max(parseInt(query.limit, 10) || 10, 1), 100);
+  const offset = Math.max(parseInt(query.offset, 10) || 0, 0);
+  const q = String(query.search ?? '').trim().toLowerCase();
+  const today = YMD.test(query.today ?? '') ? query.today : new Date().toISOString().slice(0, 10);
+  const from = YMD.test(query.from ?? '') ? query.from : null;
+  const to = YMD.test(query.to ?? '') ? query.to : null;
+
+  const filtered = rows.filter(
+    (r) =>
+      (!q ||
+        r.sub_order_no.toLowerCase().includes(q) ||
+        (r.product ?? '').toLowerCase().includes(q) ||
+        (r.state ?? '').toLowerCase().includes(q)) &&
+      (!query.status || r.status === query.status) &&
+      (!query.payment || r.payment === query.payment) &&
+      (query.type !== 'ad' || r.is_ad) &&
+      (query.type !== 'normal' || !r.is_ad)
+  );
+  const between = (r, a, b) => r.date !== null && r.date >= a && r.date <= b;
+  const inRange = filtered
+    .filter((r) => (!from || (r.date !== null && r.date >= from)) && (!to || (r.date !== null && r.date <= to)))
+    .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.sub_order_no.localeCompare(a.sub_order_no));
+  const page = inRange.slice(offset, offset + limit);
+  const statuses = [...new Set(rows.map((r) => r.status))].sort(
+    (a, b) => (STATUS_ORDER.indexOf(a) + 1 || 99) - (STATUS_ORDER.indexOf(b) + 1 || 99)
+  );
+
+  return {
+    empty: rows.length === 0,
+    total: inRange.length,
+    offset,
+    limit,
+    has_more: offset + page.length < inRange.length,
+    counts: {
+      all: filtered.length,
+      today: filtered.filter((r) => r.date === today).length,
+      week: filtered.filter((r) => between(r, addDays(today, -6), today)).length,
+      month: filtered.filter((r) => between(r, `${today.slice(0, 8)}01`, today)).length,
+    },
+    statuses,
+    payments: [...new Set(rows.map((r) => r.payment))].sort(),
+    orders: page.map(orderOut),
+  };
+}
+
+module.exports = { buildReport, listOrders, statusOf, paymentOf, joinOrders };

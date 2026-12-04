@@ -13,6 +13,8 @@ const meesho = require('./meesho/service');
 //   POST /:channel/orders                 multipart "file"; ?preview=1 parses only
 //   POST /:channel/payments?kind=paid|upcoming   same
 //   GET  /:channel/report
+//   GET  /:channel/orders?offset=&limit=&search=&status=&payment=&type=&from=&to=&today=
+//                                         one page of orders (10 by default)
 //   GET  /:channel/uploads                last upload of each kind
 const CHANNELS = { meesho };
 const COMING_SOON = { flipkart: 'Flipkart', amazon: 'Amazon' };
@@ -93,6 +95,11 @@ router.post(
 router.get(
   '/:channel/report',
   asyncHandler(async (req, res) => success(res, await channelOf(req).report(companyOf(req))))
+);
+
+router.get(
+  '/:channel/orders',
+  asyncHandler(async (req, res) => success(res, await channelOf(req).orders(companyOf(req), req.query)))
 );
 
 router.get(

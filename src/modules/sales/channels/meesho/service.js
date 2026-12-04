@@ -2,7 +2,7 @@ const prisma = require('../../../../prisma/client');
 const { ChannelError } = require('../errors');
 const { parseOrders, parsePayments, paymentKindFromName } = require('./parse');
 const { orderKey, adKey, mergeOrders, mergePayments, mergeAds } = require('./merge');
-const { buildReport } = require('./report');
+const { buildReport, joinOrders, listOrders } = require('./report');
 
 // Meesho uploads and report for one company. An upload is parsed, then (unless
 // it's a preview) merged with what's saved and written in one transaction:
@@ -143,6 +143,44 @@ async function report(company_id) {
   });
 }
 
+// One page of the order list (see listOrders for the query). Only orders and
+// payments are read (no ads), and only the columns the list needs; the app
+// gets 10 orders a time instead of all of them.
+async function orders(company_id, query) {
+  const [o, p] = await Promise.all([
+    prisma.meesho_orders.findMany({
+      where: { company_id },
+      select: {
+        sub_order_no: true, order_date: true, product_name: true, sku: true, size: true,
+        customer_state: true, is_ad: true, sale_price: true, status_raw: true,
+      },
+    }),
+    prisma.meesho_order_payments.findMany({
+      where: { company_id },
+      select: {
+        sub_order_no: true, order_date: true, product_name: true, sku: true, is_ad: true,
+        live_status: true, is_paid: true, payment_date: true, settlement: true,
+        listing_price: true, return_shipping_charge: true,
+      },
+    }),
+  ]);
+  const money = (r, keys) => {
+    for (const k of keys) if (k in r) r[k] = r[k] === null ? null : Math.round(Number(r[k]) * 100);
+    return r;
+  };
+  const dates = (r, keys) => {
+    for (const k of keys) if (k in r) r[k] = day(r[k]);
+    return r;
+  };
+  return listOrders(
+    joinOrders(
+      o.map((r) => dates(money({ ...r }, ['sale_price']), ['order_date'])),
+      p.map((r) => dates(money({ ...r }, ['settlement', 'listing_price', 'return_shipping_charge']), ['order_date', 'payment_date']))
+    ),
+    query
+  );
+}
+
 // The last upload of each kind: { orders, paid, upcoming } (null if never).
 async function lastUploads(company_id) {
   const entries = await Promise.all(
@@ -157,4 +195,4 @@ async function lastUploads(company_id) {
   return Object.fromEntries(entries);
 }
 
-module.exports = { uploadOrders, uploadPayments, report, lastUploads, fromDb, toDb };
+module.exports = { uploadOrders, uploadPayments, report, orders, lastUploads, fromDb, toDb };
