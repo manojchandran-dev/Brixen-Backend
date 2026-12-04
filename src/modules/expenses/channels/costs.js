@@ -104,11 +104,16 @@ function productList(rows, saved) {
   return list;
 }
 
-// The Expenses page for a channel.
+// Sales and profit: an order's sale is what the customer paid when it went
+// out (0 on an RTO or return); profit = sales - expenses (product costs,
+// the channel's charges, ads), i.e. what the channel paid you minus your
+// costs and ads.
+//
+// The Expenses / Profit report for a channel.
 // rows: joined orders (see joinOrders: status, quantity, sale_price,
 //   meesho_pays...); ads: [{ ad_date, total_cost }]; saved: product costs.
 // query: from, to (order / ad day), product (key), search (order no.),
-//   offset, limit (20 by default, at most 100).
+//   offset, limit (20 by default, at most 100; 0 = no order list).
 function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
   const costs = new Map(saved.map((c) => [c.product_key, c.items]));
   const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v : null);
@@ -132,6 +137,9 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
       size: r.size ?? null,
       status: r.status,
       quantity: r.quantity || 1,
+      sale: RETURNED.has(r.status) ? 0 : r.sale_price ?? 0,
+      // What an RTO / return would have sold for.
+      lost_sale: RETURNED.has(r.status) ? r.sale_price ?? 0 : 0,
       lines: pc.lines,
       product_cost: pc.total,
       has_cost: Boolean(items?.length),
@@ -150,16 +158,19 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
   const productTotal = sum(picked, (o) => o.product_cost);
   const chargeTotal = sum(picked, (o) => o.charges ?? 0);
   const adTotal = sum(adRows, (a) => a.total_cost ?? 0);
+  const salesTotal = sum(picked, (o) => o.sale);
+  const expenseTotal = productTotal + chargeTotal + adTotal;
 
   const months = new Map();
   const month = (ym) => {
-    if (!months.has(ym)) months.set(ym, { month: ym, orders: 0, product_cost: 0, charges: 0, ads: 0 });
+    if (!months.has(ym)) months.set(ym, { month: ym, orders: 0, sales: 0, product_cost: 0, charges: 0, ads: 0 });
     return months.get(ym);
   };
   for (const o of picked) {
     if (!o.date) continue;
     const m = month(monthOf(o.date));
     m.orders += 1;
+    m.sales += o.sale;
     m.product_cost += o.product_cost;
     m.charges += o.charges ?? 0;
   }
@@ -172,7 +183,8 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
     (a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.sub_order_no.localeCompare(a.sub_order_no)
   );
   const offset = Math.max(0, Number.parseInt(query.offset, 10) || 0);
-  const limit = Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 20));
+  const asked = Number.parseInt(query.limit, 10);
+  const limit = asked === 0 ? 0 : Math.min(100, Math.max(1, asked || 20));
 
   // Products for the filter: name and order count in this range.
   const prodGroups = new Map();
@@ -187,13 +199,21 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
       product_cost: rs(productTotal),
       charges: rs(chargeTotal),
       ads: rs(adTotal),
-      total: rs(productTotal + chargeTotal + adTotal),
+      total: rs(expenseTotal),
+      sales: rs(salesTotal),
+      // What the channel pays you for these orders (sales - its charges).
+      payout: rs(salesTotal - chargeTotal),
+      profit: rs(salesTotal - expenseTotal),
       // Orders not in a payment file yet: their charges aren't known.
       charges_waiting: picked.filter((o) => o.charges === null).length,
       // Orders whose product has no costs saved (counted as 0).
       uncosted_products: uncosted.size,
       uncosted_orders: sum([...uncosted.values()], (n) => n),
       returned_orders: picked.filter((o) => RETURNED.has(o.status)).length,
+      // Orders that stayed sold (delivered / shipped), and the sale value
+      // the RTOs and returns would have brought.
+      sold_orders: picked.filter((o) => !RETURNED.has(o.status)).length,
+      returned_value: rs(sum(picked, (o) => o.lost_sale)),
     },
     breakdown: [
       ...[...byName.entries()].sort((a, b) => b[1] - a[1]).map(([name, p]) => ({ name, kind: 'product', amount: rs(p) })),
@@ -209,7 +229,30 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
         charges: rs(m.charges),
         ads: rs(m.ads),
         total: rs(m.product_cost + m.charges + m.ads),
+        sales: rs(m.sales),
+        profit: rs(m.sales - m.product_cost - m.charges - m.ads),
       })),
+    // Profit per product, before ads (ads aren't per product); most sales first.
+    by_product: [...prodGroups.entries()]
+      .map(([key, l]) => {
+        const list = l.filter((o) => picked.includes(o));
+        const sales = sum(list, (o) => o.sale);
+        const pc = sum(list, (o) => o.product_cost);
+        const ch = sum(list, (o) => o.charges ?? 0);
+        return {
+          key,
+          product: productName(list) ?? key,
+          orders: list.length,
+          returned: list.filter((o) => RETURNED.has(o.status)).length,
+          has_cost: list.every((o) => o.has_cost),
+          sales: rs(sales),
+          product_cost: rs(pc),
+          charges: rs(ch),
+          profit: rs(sales - pc - ch),
+        };
+      })
+      .filter((p) => p.orders > 0)
+      .sort((a, b) => b.sales - a.sales || a.product.localeCompare(b.product)),
     products: [...prodGroups.entries()]
       .map(([key, l]) => ({ key, product: productName(l) ?? key, orders: l.length }))
       .sort((a, b) => b.orders - a.orders || a.product.localeCompare(b.product)),

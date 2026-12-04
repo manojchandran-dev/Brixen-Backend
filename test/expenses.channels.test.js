@@ -64,10 +64,16 @@ test('the expenses page: totals, breakdown, months, ads, uncosted products', () 
     charges: 150,
     ads: 75,
     total: 345,
+    // 300 + 300 delivered, the RTO sold nothing.
+    sales: 600,
+    payout: 450,
+    profit: 255,
     charges_waiting: 1,
     uncosted_products: 1,
     uncosted_orders: 1,
     returned_orders: 1,
+    sold_orders: 2,
+    returned_value: 300,
   });
   assert.deepEqual(r.breakdown.map((b) => [b.name, b.amount]), [
     ['T-shirt', 100],
@@ -77,7 +83,14 @@ test('the expenses page: totals, breakdown, months, ads, uncosted products', () 
     ['Ads', 75],
   ]);
   assert.deepEqual(r.by_month.map((m) => [m.month, m.total]), [['2026-11', 345], ['2026-10', 0]]);
+  assert.deepEqual(r.by_month.map((m) => [m.month, m.sales, m.profit]), [['2026-11', 300, -45], ['2026-10', 300, 300]]);
+  // Per product, before ads.
+  assert.deepEqual(r.by_product.map((p) => [p.key, p.orders, p.returned, p.sales, p.product_cost, p.charges, p.profit, p.has_cost]), [
+    ['SKU2', 1, 0, 300, 0, 0, 300, false],
+    ['SKU1', 2, 1, 300, 120, 150, 30, true],
+  ]);
   assert.equal(r.items[0].sub_order_no, '2');
+  assert.equal(buildExpenses({ rows, ads, saved, query: { limit: '0' } }).items.length, 0);
   assert.equal(r.items.find((i) => i.sub_order_no === '4').charges, null);
 
   // One product: no ads (they aren't per product); a date range.
