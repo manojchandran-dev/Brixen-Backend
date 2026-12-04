@@ -35,8 +35,11 @@ const rs = (p) => Math.round(p) / 100;
 const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
 
 // One row per order: the Orders file and the payment file joined (either may
-// be missing -- a new order can show in a payment file first).
-function joinOrders(orders, payments) {
+// be missing -- a new order can show in a payment file first). [gst] rows
+// fill in the customer state when the Orders file isn't there.
+function joinOrders(orders, payments, gst = []) {
+  const gstState = new Map();
+  for (const g of gst) if (g.customer_state && g.gst_kind !== 'return') gstState.set(g.sub_order_no, g.customer_state);
   const byNo = new Map();
   for (const o of orders) byNo.set(o.sub_order_no, { o });
   for (const p of payments) byNo.set(p.sub_order_no, { ...byNo.get(p.sub_order_no), p });
@@ -51,7 +54,7 @@ function joinOrders(orders, payments) {
       product: o?.product_name ?? p?.product_name ?? null,
       sku: o?.sku ?? p?.sku ?? null,
       size: o?.size ?? null,
-      state: o?.customer_state ?? null,
+      state: o?.customer_state ?? gstState.get(sub_order_no) ?? null,
       is_ad: Boolean(o?.is_ad || p?.is_ad),
       sale_price: sale,
       status,
@@ -66,8 +69,44 @@ function joinOrders(orders, payments) {
   });
 }
 
-function buildReport({ orders = [], payments = [], ads = [] }) {
-  const rows = joinOrders(orders, payments).sort(
+// The GST report: tax on sales and returns, by GST rate and by state; null
+// when no GST file is uploaded.
+function gstSummary(gst) {
+  if (!gst.length) return null;
+  const sales = gst.filter((g) => g.gst_kind !== 'return');
+  const returns = gst.filter((g) => g.gst_kind === 'return');
+  const totals = (list) => ({
+    orders: list.length,
+    taxable: rs(sum(list, (g) => g.taxable_value)),
+    tax: rs(sum(list, (g) => g.tax_amount)),
+    invoice: rs(sum(list, (g) => g.invoice_value)),
+  });
+  const group = (list, keyOf) => {
+    const m = new Map();
+    for (const g of list) {
+      const k = keyOf(g);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(g);
+    }
+    return [...m.entries()];
+  };
+  return {
+    sales: totals(sales),
+    returns: totals(returns),
+    net_taxable: rs(sum(sales, (g) => g.taxable_value) - sum(returns, (g) => g.taxable_value)),
+    net_tax: rs(sum(sales, (g) => g.tax_amount) - sum(returns, (g) => g.tax_amount)),
+    by_rate: group(sales, (g) => g.gst_rate)
+      .map(([rate, list]) => ({ rate, orders: list.length, taxable: rs(sum(list, (g) => g.taxable_value)), tax: rs(sum(list, (g) => g.tax_amount)) }))
+      .sort((a, b) => a.rate - b.rate),
+    by_state: group(sales, (g) => g.customer_state ?? 'Unknown')
+      .map(([state, list]) => ({ state, orders: list.length, taxable: rs(sum(list, (g) => g.taxable_value)), tax: rs(sum(list, (g) => g.tax_amount)) }))
+      .sort((a, b) => b.taxable - a.taxable || a.state.localeCompare(b.state))
+      .slice(0, 8),
+  };
+}
+
+function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
+  const rows = joinOrders(orders, payments, gst).sort(
     (a, b) => (b.date ?? '').localeCompare(a.date ?? '') || a.sub_order_no.localeCompare(b.sub_order_no)
   );
   const count = (s) => rows.filter((r) => r.status === s).length;
@@ -135,7 +174,7 @@ function buildReport({ orders = [], payments = [], ads = [] }) {
   if (count('Needs check')) statusCounts['Needs check'] = count('Needs check');
 
   return {
-    empty: rows.length === 0 && ads.length === 0,
+    empty: rows.length === 0 && ads.length === 0 && gst.length === 0,
     summary: {
       ads_share: adsShare === null ? null : Math.round(adsShare * 100),
       left_per_pack: leftPerPack === null ? null : rs(leftPerPack),
@@ -168,6 +207,7 @@ function buildReport({ orders = [], payments = [], ads = [] }) {
       list: rto.map((r) => ({ sub_order_no: r.sub_order_no, date: r.date, product: r.product, size: r.size, sale_price: rs(r.sale_price), is_ad: r.is_ad, state: r.state })),
     },
     ad_vs_normal: [typeRow('Ad orders', adOrders), typeRow('Normal orders', rows.filter((r) => !r.is_ad))],
+    gst: gstSummary(gst),
     // Every order, for app versions before the paged order list
     // (GET /:channel/orders). Newer apps don't read it.
     orders: rows.map(orderOut),
@@ -257,4 +297,4 @@ function listOrders(rows, query = {}) {
   };
 }
 
-module.exports = { buildReport, listOrders, statusOf, paymentOf, joinOrders };
+module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders };

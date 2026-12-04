@@ -1,5 +1,6 @@
-// The channel routes over HTTP, with previews only (they never touch the
-// database). Real files from MEESHO_FIXTURES, as in meesho.test.js.
+// The channel routes over HTTP, with previews only (they only read from the
+// database: how many rows are already saved). Real files from
+// MEESHO_FIXTURES, as in meesho.test.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

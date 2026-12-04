@@ -12,6 +12,10 @@ const meesho = require('./meesho/service');
 // adding its parser and service here, not new routes.
 //   POST /:channel/orders                 multipart "file"; ?preview=1 parses only
 //   POST /:channel/payments?kind=paid|upcoming   same
+//   POST /:channel/ads                    the Ads cost file, same
+//   POST /:channel/files                  multipart "files" (up to 20, .zip too):
+//                                         any of the above and the GST report,
+//                                         each file's kind found from its contents
 //   GET  /:channel/report
 //   GET  /:channel/orders?offset=&limit=&search=&status=&payment=&type=&from=&to=&today=
 //                                         one page of orders (10 by default)
@@ -30,6 +34,35 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+// Several files at once; .zip too (Meesho zips its payment and GST downloads).
+const MAX_FILES = 20;
+const uploadMany = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_BYTES, files: MAX_FILES },
+  fileFilter(req, file, cb) {
+    if (!/\.(csv|xlsx|zip)$/i.test(file.originalname)) {
+      return cb(new ChannelError(`${file.originalname}: only .csv, .xlsx or .zip files can be uploaded`));
+    }
+    cb(null, true);
+  },
+});
+
+function manyFiles(req, res, next) {
+  uploadMany.array('files', MAX_FILES)(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      const msg = {
+        LIMIT_FILE_SIZE: 'A file is over 10 MB',
+        LIMIT_FILE_COUNT: `At most ${MAX_FILES} files at once`,
+        LIMIT_UNEXPECTED_FILE: `At most ${MAX_FILES} files at once`,
+      }[err.code];
+      return next(new ChannelError(msg ?? err.message));
+    }
+    if (err) return next(err);
+    if (!req.files?.length) return next(new ChannelError('Choose at least one file (form field "files")'));
+    next();
+  });
+}
 
 // The one uploaded file, with multer's errors in plain words.
 function singleFile(req, res, next) {
@@ -89,6 +122,32 @@ router.post(
         preview: preview(req),
       })
     )
+  )
+);
+
+router.post(
+  '/:channel/ads',
+  asyncHandler(async (req, res, next) => {
+    channelOf(req);
+    companyOf(req);
+    next();
+  }),
+  singleFile,
+  asyncHandler(async (req, res) =>
+    success(res, await channelOf(req).uploadAds(companyOf(req), req.auth?.userId, req.file, { preview: preview(req) }))
+  )
+);
+
+router.post(
+  '/:channel/files',
+  asyncHandler(async (req, res, next) => {
+    channelOf(req);
+    companyOf(req);
+    next();
+  }),
+  manyFiles,
+  asyncHandler(async (req, res) =>
+    success(res, await channelOf(req).uploadFiles(companyOf(req), req.auth?.userId, req.files, { preview: preview(req) }))
   )
 );
 

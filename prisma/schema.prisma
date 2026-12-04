@@ -79,6 +79,7 @@ model companies {
   meesho_order_payments   meesho_order_payments[]
   meesho_ad_charges       meesho_ad_charges[]
   meesho_uploads          meesho_uploads[]
+  meesho_gst_sales        meesho_gst_sales[]
 }
 
 model users {
@@ -987,6 +988,33 @@ model meesho_ad_charges {
 }
 
 // A log of uploads: kind is orders, paid or upcoming.
+// Meesho's GST report (tax on each sub-order): one row per sub-order and
+// kind -- 'sale' from the sales file, 'return' from the sales-return file.
+model meesho_gst_sales {
+  company_id         Int
+  companies          companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sub_order_no       String    @db.VarChar(40)
+  // sale | return
+  gst_kind           String    @db.VarChar(10)
+  order_date         DateTime? @db.Date
+  hsn_code           String?   @db.VarChar(20)
+  quantity           Int       @default(1)
+  gst_rate           Decimal   @default(0) @db.Decimal(5, 2)
+  taxable_value      Decimal   @default(0) @db.Decimal(12, 2)
+  tax_amount         Decimal   @default(0) @db.Decimal(12, 2)
+  invoice_value      Decimal   @default(0) @db.Decimal(12, 2)
+  taxable_shipping   Decimal   @default(0) @db.Decimal(12, 2)
+  customer_state     String?   @db.VarChar(60)
+  cancel_return_date DateTime? @db.Date
+  financial_year     Int?
+  month_number       Int?
+  created_at         DateTime? @default(now()) @db.Timestamp(6)
+  updated_at         DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([company_id, sub_order_no, gst_kind])
+  @@index([company_id, order_date])
+}
+
 model meesho_uploads {
   id           Int       @id @default(autoincrement())
   company_id   Int

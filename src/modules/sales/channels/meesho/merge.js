@@ -24,10 +24,14 @@ function mergePayments(existing, incoming, kind) {
 }
 
 // Ad charges: deducted from the Paid file; an Upcoming file never undoes that.
-function mergeAds(existing, incoming, kind) {
+// The Ads cost file (kind 'ads') takes the amounts; a charge counts as
+// deducted once its deduction date has come ([today], YYYY-MM-DD) or a Paid
+// file said so.
+function mergeAds(existing, incoming, kind, today = new Date().toISOString().slice(0, 10)) {
   return incoming.map((r) => {
     const prev = existing.get(adKey(r));
     if (kind === 'upcoming' && prev?.is_deducted) return { ...prev };
+    if (kind === 'ads') return { ...r, is_deducted: Boolean(prev?.is_deducted) || r.deduction_date <= today };
     return { ...r, is_deducted: kind === 'paid' };
   });
 }

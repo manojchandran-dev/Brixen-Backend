@@ -1,4 +1,5 @@
 const ExcelJS = require('exceljs');
+const JSZip = require('jszip');
 const { ChannelError } = require('../errors');
 
 // Reads the seller's Meesho files into plain rows. Columns are found by
@@ -255,6 +256,10 @@ async function parsePayments(buffer) {
   const wb = await readWorkbook(buffer);
   const ws = sheetNamed(wb, 'Order Payments');
   if (!ws) {
+    // An Ads cost file in a payment card: say where it goes.
+    if (wb.worksheets.some((w) => headerRow(sheetRows(w), 'Deduction Duration') >= 0)) {
+      throw new ChannelError('This is an Ads cost file: upload it in the Ads cost card instead.', 409);
+    }
     throw new ChannelError("No 'Order Payments' sheet found: upload the .xlsx from Meesho's payment download (unzipped)");
   }
   const table = sheetRows(ws);
@@ -305,39 +310,206 @@ async function parsePayments(buffer) {
     });
   });
 
-  const ads = [];
   const adSheet = sheetNamed(wb, 'Ads Cost');
-  if (adSheet) {
-    const adTable = sheetRows(adSheet);
-    const ah = headerRow(adTable, 'Deduction Duration');
-    if (ah < 0) throw new ChannelError("The 'Ads Cost' sheet has no 'Deduction Duration' header");
-    const aat = locateExact(adTable[ah], AD_COLUMNS, "The 'Ads Cost' sheet");
-    const seenAd = new Set();
-    adTable.slice(ah + 1).forEach((r, i) => {
-      const line = ah + i + 2;
-      const get = (k) => String(r[aat[k]] ?? '').trim();
-      const first = get('ad_date');
-      if (!first || NO_DATA.test(first)) return;
-      const fail = (reason) => bad.push({ row: line, sheet: 'Ads Cost', reason });
-      const ad_date = parseDay(first);
-      const deduction_date = parseDay(get('deduction_date'));
-      if (!ad_date) return fail(`Deduction Duration "${first}" isn't a date`);
-      if (!deduction_date) return fail(`Deduction Date "${get('deduction_date')}" isn't a date`);
-      const campaign_id = get('campaign_id');
-      if (!campaign_id) return fail('Campaign ID is empty');
-      const key = `${ad_date}|${campaign_id}|${deduction_date}`;
-      if (seenAd.has(key)) return fail('Same ad day, campaign and deduction date appear twice');
-      const money = {};
-      for (const k of ['ad_cost', 'credits', 'cost_after_credits', 'gst', 'total_cost']) {
-        money[k] = paise(get(k));
-        if (money[k] === undefined) return fail(`${k.replace(/_/g, ' ')} "${get(k)}" isn't a number`);
-        money[k] = Math.abs(money[k]); // amounts are negative in the file
-      }
-      seenAd.add(key);
-      ads.push({ ad_date, campaign_id, deduction_date, ...money });
-    });
-  }
+  const ads = adSheet ? adsFromTable(sheetRows(adSheet), 'Ads Cost', bad) : [];
   return { orders, ads, bad, hasAdsSheet: Boolean(adSheet) };
+}
+
+// An ads cost table (the payment workbook's 'Ads Cost' sheet, or Meesho's
+// own Ads cost file) -> ad charge rows; bad rows go to [bad]. A charge is
+// keyed by ad day + campaign + deduction date: twice in one table is a bad row.
+function adsFromTable(table, sheet, bad) {
+  const ah = headerRow(table, 'Deduction Duration');
+  if (ah < 0) throw new ChannelError(`The '${sheet}' table has no 'Deduction Duration' header`);
+  const aat = locateExact(table[ah], AD_COLUMNS, `The '${sheet}' table`);
+  const ads = [];
+  const seenAd = new Set();
+  table.slice(ah + 1).forEach((r, i) => {
+    const line = ah + i + 2;
+    const get = (k) => String(r[aat[k]] ?? '').trim();
+    const first = get('ad_date');
+    // The formula-letters row under the header (A, B, A + B), blank and
+    // "No data" rows.
+    if (!first || NO_DATA.test(first)) return;
+    const fail = (reason) => bad.push({ row: line, sheet, reason });
+    const ad_date = parseDay(first);
+    const deduction_date = parseDay(get('deduction_date'));
+    if (!ad_date) return fail(`Deduction Duration "${first}" isn't a date`);
+    if (!deduction_date) return fail(`Deduction Date "${get('deduction_date')}" isn't a date`);
+    const campaign_id = get('campaign_id');
+    if (!campaign_id) return fail('Campaign ID is empty');
+    const key = `${ad_date}|${campaign_id}|${deduction_date}`;
+    if (seenAd.has(key)) return fail('Same ad day, campaign and deduction date appear twice');
+    const money = {};
+    for (const k of ['ad_cost', 'credits', 'cost_after_credits', 'gst', 'total_cost']) {
+      money[k] = paise(get(k));
+      if (money[k] === undefined) return fail(`${k.replace(/_/g, ' ')} "${get(k)}" isn't a number`);
+      money[k] = Math.abs(money[k]); // amounts are negative in the file
+    }
+    seenAd.add(key);
+    ads.push({ ad_date, campaign_id, deduction_date, ...money });
+  });
+  return ads;
+}
+
+// Meesho's Ads cost file (.xlsx or .csv) -> { ads, bad, isPaymentFile }.
+// isPaymentFile: it's really a payment workbook (it has 'Order Payments').
+async function parseAds(buffer, fileName) {
+  const bad = [];
+  const hasHeader = (rows) => headerRow(rows, 'Deduction Duration') >= 0;
+  if (!/\.xlsx$/i.test(fileName)) {
+    const table = parseCsv(buffer.toString('utf8'));
+    if (!hasHeader(table)) throw new ChannelError("No 'Deduction Duration' column found: is this Meesho's Ads cost file?");
+    return { ads: adsFromTable(table, 'Ads cost file', bad), bad, isPaymentFile: false };
+  }
+  const wb = await readWorkbook(buffer);
+  const ws = sheetNamed(wb, 'Ads Cost') ?? wb.worksheets.find((w) => hasHeader(sheetRows(w)));
+  if (!ws) throw new ChannelError("No 'Deduction Duration' column found: is this Meesho's Ads cost file?");
+  return {
+    ads: adsFromTable(sheetRows(ws), ws.name, bad),
+    bad,
+    isPaymentFile: Boolean(sheetNamed(wb, 'Order Payments')),
+  };
+}
+
+// ── GST report ──────────────────────────────────────────────────────────────
+
+const GST_COLUMNS = [
+  ['sub_order_no', 'sub_order_num'],
+  ['order_date', 'order_date', false],
+  ['hsn_code', 'hsn_code', false],
+  ['quantity', 'quantity', false],
+  ['gst_rate', 'gst_rate'],
+  ['taxable_value', 'total_taxable_sale_value'],
+  ['tax_amount', 'tax_amount'],
+  ['invoice_value', 'total_invoice_value', false],
+  ['taxable_shipping', 'taxable_shipping', false],
+  ['customer_state', 'end_customer_state', false],
+  ['cancel_return_date', 'cancel_return_date', false],
+  ['financial_year', 'financial_year', false],
+  ['month_number', 'month_number', false],
+];
+
+// Is this the sales-return file (by its name)?
+const isReturnFile = (fileName) => /return/i.test(String(fileName ?? ''));
+
+// Meesho's GST report (.csv or .xlsx) -> { rows, bad }. Rows are 'sale', or
+// 'return' when the file name says return. One row per sub-order: twice in
+// one file is a bad row.
+async function parseGst(buffer, fileName) {
+  const table = await firstTable(buffer, fileName, (rows) => headerRow(rows, 'sub_order_num') >= 0);
+  if (!table) throw new ChannelError("No 'sub_order_num' column found: is this Meesho's GST report?");
+  const h = headerRow(table, 'sub_order_num');
+  const at = locateExact(table[h], GST_COLUMNS, 'The GST report');
+  const gst_kind = isReturnFile(fileName) ? 'return' : 'sale';
+  const rows = [];
+  const bad = [];
+  const seen = new Set();
+  table.slice(h + 1).forEach((r, i) => {
+    const line = h + i + 2;
+    const get = (k) => (at[k] === undefined ? '' : String(r[at[k]] ?? '').trim());
+    const sub = get('sub_order_no');
+    if (!sub || NO_DATA.test(sub)) return;
+    const fail = (reason) => bad.push({ row: line, sub_order_no: sub, reason });
+    if (seen.has(sub)) return fail('Same sub_order_num appears twice in this file');
+    const money = {};
+    for (const k of ['taxable_value', 'tax_amount', 'invoice_value', 'taxable_shipping']) {
+      money[k] = paise(get(k));
+      if (money[k] === undefined) return fail(`${k.replace(/_/g, ' ')} "${get(k)}" isn't a number`);
+      money[k] = Math.abs(money[k]); // a return file may list them negative
+    }
+    const rate = Number(get('gst_rate') || 0);
+    if (!Number.isFinite(rate)) return fail(`gst_rate "${get('gst_rate')}" isn't a number`);
+    const qty = get('quantity') === '' ? 1 : Math.abs(Number(get('quantity')));
+    if (!Number.isInteger(qty)) return fail(`quantity "${get('quantity')}" isn't a whole number`);
+    const int = (k) => (get(k) === '' || !Number.isInteger(Number(get(k))) ? null : Number(get(k)));
+    seen.add(sub);
+    rows.push({
+      sub_order_no: sub,
+      gst_kind,
+      order_date: parseDay(get('order_date')),
+      hsn_code: get('hsn_code') || null,
+      quantity: qty,
+      gst_rate: rate,
+      ...money,
+      customer_state: get('customer_state') || null,
+      cancel_return_date: parseDay(get('cancel_return_date')),
+      financial_year: int('financial_year'),
+      month_number: int('month_number'),
+    });
+  });
+  return { rows, bad };
+}
+
+// The first table (a .csv, or a sheet of an .xlsx) that [wanted] accepts.
+async function firstTable(buffer, fileName, wanted) {
+  if (!/\.xlsx$/i.test(fileName)) {
+    const t = parseCsv(buffer.toString('utf8'));
+    return wanted(t) ? t : null;
+  }
+  const wb = await readWorkbook(buffer);
+  for (const ws of wb.worksheets) {
+    const t = sheetRows(ws);
+    if (wanted(t)) return t;
+  }
+  return null;
+}
+
+// ── Which file is it? ───────────────────────────────────────────────────────
+
+// From its contents (not its name): 'orders', 'payments', 'ads', 'gst' or
+// null. A payment workbook is 'payments' (paid or upcoming is decided after).
+async function detectKind(buffer, fileName) {
+  const top = (t) => t.slice(0, 8).map((r) => r.map(norm));
+  const has = (t, label) => top(t).some((r) => r.includes(norm(label)));
+  const kindOf = (t) => {
+    if (has(t, 'Sub Order No') && top(t).some((r) => r.some((c) => c.startsWith('reason for credit entry')))) return 'orders';
+    if (has(t, 'sub_order_num')) return 'gst';
+    if (has(t, 'Deduction Duration')) return 'ads';
+    return null;
+  };
+  if (/\.xlsx$/i.test(fileName)) {
+    let wb;
+    try {
+      wb = await readWorkbook(buffer);
+    } catch {
+      return null;
+    }
+    if (sheetNamed(wb, 'Order Payments')) return 'payments';
+    for (const ws of wb.worksheets) {
+      const k = kindOf(sheetRows(ws));
+      if (k) return k;
+    }
+    return null;
+  }
+  if (/\.csv$/i.test(fileName)) return kindOf(parseCsv(buffer.toString('utf8')));
+  return null;
+}
+
+// A payment file with no PREVIOUS_PAYMENT / OUTSTANDING_PAYMENT in its name:
+// paid if every order has a payment date on or before [today], else upcoming.
+function paymentKindFromRows(orders, today = new Date().toISOString().slice(0, 10)) {
+  if (!orders.length) return 'paid';
+  return orders.every((o) => o.payment_date && o.payment_date <= today) ? 'paid' : 'upcoming';
+}
+
+// A .zip (Meesho downloads payments and GST zipped) -> its .xlsx/.csv files
+// as [{ name, buffer }]; folders and Mac "._" files are left out.
+async function unzip(buffer) {
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(buffer);
+  } catch {
+    throw new ChannelError("This .zip couldn't be opened");
+  }
+  const files = [];
+  for (const entry of Object.values(zip.files)) {
+    const name = entry.name.split('/').pop();
+    if (entry.dir || !name || name.startsWith('._') || entry.name.startsWith('__MACOSX')) continue;
+    if (!/\.(csv|xlsx)$/i.test(name)) continue;
+    files.push({ name, buffer: await entry.async('nodebuffer') });
+  }
+  return files;
 }
 
 // What a payment file's name says it is: 'paid', 'upcoming' or null.
@@ -348,4 +520,16 @@ function paymentKindFromName(fileName) {
   return null;
 }
 
-module.exports = { parseOrders, parsePayments, paymentKindFromName, parseCsv, parseDay };
+module.exports = {
+  parseOrders,
+  parsePayments,
+  parseAds,
+  parseGst,
+  detectKind,
+  unzip,
+  paymentKindFromName,
+  paymentKindFromRows,
+  isReturnFile,
+  parseCsv,
+  parseDay,
+};
