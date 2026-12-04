@@ -125,8 +125,24 @@ function gstSummary(gst) {
   };
 }
 
-function buildReport({ orders = [], payments = [], ads = [], gst = [], today = new Date().toISOString().slice(0, 10) }) {
-  const rows = joinOrders(orders, payments, gst).sort(
+// from / to (YYYY-MM-DD, optional): only orders placed in those days (and
+// their payments), and ads for those days, as in the channel expenses.
+const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v : null);
+
+function buildReport({ orders = [], payments = [], ads = [], gst = [], today = new Date().toISOString().slice(0, 10), from = null, to = null }) {
+  from = ymd(from);
+  to = ymd(to);
+  const inRange = (d) => (!from || (d && d >= from)) && (!to || (d && d <= to));
+  const ranged = Boolean(from || to);
+  let rows = joinOrders(orders, payments, gst);
+  if (ranged) {
+    rows = rows.filter((r) => inRange(r.date));
+    const picked = new Set(rows.map((r) => r.sub_order_no));
+    payments = payments.filter((p) => picked.has(p.sub_order_no));
+    gst = gst.filter((g) => picked.has(g.sub_order_no));
+    ads = ads.filter((a) => inRange(a.ad_date));
+  }
+  rows = rows.sort(
     (a, b) => (b.date ?? '').localeCompare(a.date ?? '') || a.sub_order_no.localeCompare(b.sub_order_no)
   );
   const count = (s) => rows.filter((r) => r.status === s).length;

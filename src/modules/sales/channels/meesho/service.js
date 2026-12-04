@@ -354,7 +354,7 @@ async function uploadFiles(company_id, user_id, files, { preview }) {
   return { files: results };
 }
 
-async function report(company_id) {
+async function report(company_id, query = {}) {
   const [orders, payments, ads, gst] = await Promise.all([
     prisma.meesho_orders.findMany({ where: { company_id } }),
     prisma.meesho_order_payments.findMany({ where: { company_id } }),
@@ -366,6 +366,8 @@ async function report(company_id) {
     payments: payments.map((r) => fromDb('payments', r)),
     ads: ads.map((r) => fromDb('ads', r)),
     gst: gst.map((r) => fromDb('gst', r)),
+    from: query.from,
+    to: query.to,
   });
 }
 

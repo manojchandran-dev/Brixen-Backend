@@ -213,6 +213,7 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
       // Orders that stayed sold (delivered / shipped), and the sale value
       // the RTOs and returns would have brought.
       sold_orders: picked.filter((o) => !RETURNED.has(o.status)).length,
+      delivered_orders: picked.filter((o) => o.status === 'Delivered').length,
       returned_value: rs(sum(picked, (o) => o.lost_sale)),
     },
     breakdown: [

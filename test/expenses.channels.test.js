@@ -73,6 +73,7 @@ test('the expenses page: totals, breakdown, months, ads, uncosted products', () 
     uncosted_orders: 1,
     returned_orders: 1,
     sold_orders: 2,
+      delivered_orders: 2,
     returned_value: 300,
   });
   assert.deepEqual(r.breakdown.map((b) => [b.name, b.amount]), [

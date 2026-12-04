@@ -227,3 +227,29 @@ test('a Paid file row without a Transaction ID is not paid yet: its day is proce
   assert.equal(r.kpis.received, 0);
   assert.equal(r.kpis.coming_soon, 216.17);
 });
+
+test('report for a period: orders placed in it, their payments, and ads for those days', () => {
+  const order = (no, date) => ({
+    sub_order_no: no, order_date: date, product_name: 'Shorts', sku: 'A', status_raw: 'DELIVERED', sale_price: 30000, is_ad: false,
+  });
+  const pay = (no, settlement) => ({
+    sub_order_no: no, order_date: null, payment_date: '2026-12-01', settlement, is_paid: true, live_status: 'Delivered', return_shipping_charge: 0,
+  });
+  const ad = (day, cost) => ({ ad_date: day, deduction_date: day, total_cost: cost, is_deducted: true });
+  const all = {
+    orders: [order('1_1', '2026-10-05'), order('2_1', '2026-11-10'), order('3_1', '2026-11-20')],
+    payments: [pay('1_1', 25000), pay('2_1', 26000), pay('3_1', 27000)],
+    ads: [ad('2026-10-05', 1000), ad('2026-11-11', 2000)],
+    today: '2026-12-04',
+  };
+  const whole = buildReport(all);
+  assert.equal(whole.kpis.orders, 3);
+  assert.equal(whole.kpis.ads_cut, 30);
+  const nov = buildReport({ ...all, from: '2026-11-01', to: '2026-11-30' });
+  assert.equal(nov.kpis.orders, 2);
+  assert.equal(nov.kpis.order_money, 530);
+  assert.equal(nov.kpis.ads_cut, 20);
+  assert.equal(nov.kpis.received, 510); // 530 − 20 ads
+  // A bad date is ignored (all time).
+  assert.equal(buildReport({ ...all, from: 'soon' }).kpis.orders, 3);
+});

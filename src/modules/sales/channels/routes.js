@@ -159,7 +159,7 @@ router.post(
 
 router.get(
   '/:channel/report',
-  asyncHandler(async (req, res) => success(res, await channelOf(req).report(companyOf(req))))
+  asyncHandler(async (req, res) => success(res, await channelOf(req).report(companyOf(req), req.query)))
 );
 
 router.get(
