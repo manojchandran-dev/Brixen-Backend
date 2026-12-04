@@ -4,6 +4,7 @@ const authRoutes = require('../../modules/auth/routes');
 const employeeRoutes = require('../../modules/employees/routes');
 const mastersRoutes = require('../../modules/masters/routes');
 const expenseRoutes = require('../../modules/expenses/routes');
+const channelExpenseRoutes = require('../../modules/expenses/channels/routes');
 const customerRoutes = require('../../modules/customers/routes');
 const saleRoutes = require('../../modules/sales/routes');
 const salesChannelRoutes = require('../../modules/sales/channels/routes');
@@ -43,6 +44,8 @@ router.use(asyncHandler(session));
 router.use('/companies', companyAccess, companyRoutes);
 router.use('/employees', requirePermission('Employees'), employeeRoutes);
 router.use(mastersRoutes);
+// Per-channel expenses (Meesho...) before /expenses, whose /:id would take them.
+router.use('/expenses/channels', requirePermission('Expenses'), channelExpenseRoutes);
 router.use('/expenses', requirePermission('Expenses'), expenseRoutes);
 router.use('/customers', requirePermission('Customers'), customerRoutes);
 // Online channels (Meesho...) before /sales, whose /:id would take them.

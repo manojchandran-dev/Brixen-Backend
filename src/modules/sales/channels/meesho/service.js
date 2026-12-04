@@ -369,15 +369,14 @@ async function report(company_id) {
   });
 }
 
-// One page of the order list (see listOrders for the query). Only orders and
-// payments are read (no ads), and only the columns the list needs; the app
-// gets 10 orders a time instead of all of them.
-async function orders(company_id, query) {
+// Every order joined with its payment row (see joinOrders), reading only
+// the columns the order list and the expenses need.
+async function joinedRows(company_id) {
   const [o, p, g] = await Promise.all([
     prisma.meesho_orders.findMany({
       where: { company_id },
       select: {
-        sub_order_no: true, order_date: true, product_name: true, sku: true, size: true,
+        sub_order_no: true, order_date: true, product_name: true, sku: true, size: true, quantity: true,
         customer_state: true, is_ad: true, sale_price: true, status_raw: true,
       },
     }),
@@ -403,14 +402,27 @@ async function orders(company_id, query) {
     for (const k of keys) if (k in r) r[k] = day(r[k]);
     return r;
   };
-  return listOrders(
-    joinOrders(
-      o.map((r) => dates(money({ ...r }, ['sale_price']), ['order_date'])),
-      p.map((r) => dates(money({ ...r }, ['settlement', 'listing_price', 'return_shipping_charge']), ['order_date', 'payment_date'])),
-      g
-    ),
-    query
+  return joinOrders(
+    o.map((r) => dates(money({ ...r }, ['sale_price']), ['order_date'])),
+    p.map((r) => dates(money({ ...r }, ['settlement', 'listing_price', 'return_shipping_charge']), ['order_date', 'payment_date'])),
+    g
   );
+}
+
+// One page of the order list (see listOrders for the query). Only orders and
+// payments are read (no ads); the app gets 10 orders a time instead of all
+// of them.
+async function orders(company_id, query) {
+  return listOrders(await joinedRows(company_id), query);
+}
+
+// Ad charges for the expenses: the day the ad ran and its cost (paise).
+async function adCosts(company_id) {
+  const ads = await prisma.meesho_ad_charges.findMany({
+    where: { company_id },
+    select: { ad_date: true, total_cost: true },
+  });
+  return ads.map((a) => ({ ad_date: day(a.ad_date), total_cost: Math.round(Number(a.total_cost) * 100) }));
 }
 
 // The last upload of each kind: { orders, paid, upcoming, ads, gst } (null if never).
@@ -466,6 +478,8 @@ async function suggestions(company_id, today) {
 }
 
 module.exports = {
+  joinedRows,
+  adCosts,
   suggestions,
   uploadOrders,
   uploadPayments,

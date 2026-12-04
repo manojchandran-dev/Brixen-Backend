@@ -60,6 +60,8 @@ function joinOrders(orders, payments, gst = []) {
       product: o?.product_name ?? p?.product_name ?? null,
       sku: o?.sku ?? p?.sku ?? null,
       size: o?.size ?? null,
+      // Pieces in the order (only in the Orders file).
+      quantity: o?.quantity || 1,
       state: o?.customer_state ?? gstState.get(sub_order_no) ?? null,
       is_ad: Boolean(o?.is_ad || p?.is_ad),
       sale_price: sale,
@@ -416,4 +418,4 @@ function listOrders(rows, query = {}) {
   };
 }
 
-module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders, byProduct, bySize };
+module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders, byProduct, bySize, productKey, productName };

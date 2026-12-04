@@ -80,6 +80,7 @@ model companies {
   meesho_ad_charges       meesho_ad_charges[]
   meesho_uploads          meesho_uploads[]
   meesho_gst_sales        meesho_gst_sales[]
+  channel_product_costs   channel_product_costs[]
 }
 
 model users {
@@ -1027,4 +1028,21 @@ model meesho_uploads {
   uploaded_at  DateTime  @default(now()) @db.Timestamp(6)
 
   @@index([company_id, kind, uploaded_at])
+}
+
+// What one product costs you on a sales channel (meesho, flipkart, amazon),
+// entered once and applied to every order of it (Expenses -> channel).
+model channel_product_costs {
+  company_id   Int
+  companies    companies @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  channel      String    @db.VarChar(20)
+  // The SKU (or the name when there is none).
+  product_key  String    @db.VarChar(120)
+  product_name String?
+  // [{ name, amount (rupees per piece), on_return (also lost on an RTO or return) }]
+  items        Json
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  updated_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([company_id, channel, product_key])
 }
