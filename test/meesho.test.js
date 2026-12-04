@@ -205,3 +205,25 @@ test('sizes: which sell most, labels tidied, orders without a size counted', () 
   assert.equal(r.by_size.missing, 1);
   assert.deepEqual(r.products[0].sizes, [{ size: '2-3 Years', orders: 2 }, { size: '3-4 Years', orders: 1 }]);
 });
+
+test('a Paid file row without a Transaction ID is not paid yet: its day is processing', () => {
+  const { mergePayments } = require('../src/modules/sales/channels/meesho/merge');
+  const row = (no, transferred) => ({ sub_order_no: no, payment_date: '2026-12-03', settlement: 31673, transferred });
+  const [sent, waiting, old] = mergePayments(new Map(), [row('A_1', true), row('B_1', false), row('C_1', null)], 'paid');
+  assert.equal(sent.is_paid, true);
+  assert.equal(waiting.is_paid, false);
+  assert.equal(old.is_paid, true); // an older file with no Transaction ID column
+  assert.ok(!('transferred' in sent)); // never saved
+
+  // As in the 1-4 Dec file: 3 Dec has an order (no transfer yet) and ads cut.
+  const r = buildReport({
+    payments: [{ ...waiting, sub_order_no: 'B_1', order_date: '2026-11-18', live_status: 'DELIVERED' }],
+    ads: [{ ad_date: '2026-12-01', campaign_id: 'c', deduction_date: '2026-12-03', total_cost: 10056, is_deducted: true }],
+    today: '2026-12-04',
+  });
+  const dec3 = r.bank_payments.find((d) => d.date === '2026-12-03');
+  assert.equal(dec3.status, 'processing');
+  assert.equal(dec3.you_get, 216.17);
+  assert.equal(r.kpis.received, 0);
+  assert.equal(r.kpis.coming_soon, 216.17);
+});

@@ -123,7 +123,7 @@ function gstSummary(gst) {
   };
 }
 
-function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
+function buildReport({ orders = [], payments = [], ads = [], gst = [], today = new Date().toISOString().slice(0, 10) }) {
   const rows = joinOrders(orders, payments, gst).sort(
     (a, b) => (b.date ?? '').localeCompare(a.date ?? '') || a.sub_order_no.localeCompare(b.sub_order_no)
   );
@@ -139,10 +139,12 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
   );
 
   // Bank payments: one row per payment date (orders paid that day, ads cut
-  // that day). Received when the Paid file covers it.
+  // that day). Received when Meesho has sent its orders' money (a Paid file
+  // with Transaction IDs), or, for a day with ads only, when they were cut.
+  // A day whose date has come but whose money isn't sent yet is processing.
   const days = new Map();
   const day = (d) => {
-    if (!days.has(d)) days.set(d, { date: d, received: false, orders: 0, order_money: 0, ads: 0 });
+    if (!days.has(d)) days.set(d, { date: d, paid: false, orders: 0, order_money: 0, ads: 0, ads_cut: false });
     return days.get(d);
   };
   for (const p of payments) {
@@ -150,16 +152,24 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
     const d = day(p.payment_date);
     d.orders += 1;
     d.order_money += p.settlement;
-    if (p.is_paid) d.received = true;
+    if (p.is_paid) d.paid = true;
   }
   for (const a of ads) {
     const d = day(a.deduction_date);
     d.ads += a.total_cost;
-    if (a.is_deducted) d.received = true;
+    if (a.is_deducted) d.ads_cut = true;
   }
   const bank = [...days.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map((d) => ({ ...d, you_get: d.order_money - d.ads }));
+    .map((d) => {
+      const received = d.paid || (d.orders === 0 && d.ads_cut);
+      return {
+        ...d,
+        received,
+        status: received ? 'received' : d.date <= today ? 'processing' : 'upcoming',
+        you_get: d.order_money - d.ads,
+      };
+    });
   const received = sum(bank.filter((d) => d.received), (d) => d.you_get);
   const coming = sum(bank.filter((d) => !d.received), (d) => d.you_get);
 
@@ -210,7 +220,7 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
     },
     bank_payments: bank.map((d) => ({
       date: d.date,
-      status: d.received ? 'received' : 'upcoming',
+      status: d.status,
       orders: d.orders,
       order_money: rs(d.order_money),
       ads_cut: rs(d.ads),

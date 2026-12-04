@@ -69,7 +69,9 @@ function suggestUploads({ orders = [], payments = [], ads = [], gst = [], upload
       kind: 'paid',
       month: ym,
       title: `Upload the Paid payments file for ${monthName(ym)}`,
-      reason: `${what} due by ${shortDay(last)} still show as upcoming. The Paid file confirms what reached your bank.`,
+      reason:
+        `${what} due by ${shortDay(last)} ${pay.length + a.length === 1 ? "isn't" : "aren't"} marked as sent to your bank yet. ` +
+        "Once Meesho's Paid file shows a Transaction ID for them, upload it again.",
       count: pay.length + a.length,
     });
   }

@@ -208,6 +208,8 @@ const PAYMENT_COLUMNS = [
   ['live_status', 'Live Order Status'],
   ['listing_price', 'Listing Price (Incl. taxes)'],
   ['payment_date', 'Payment Date'],
+  // Meesho's bank transfer (NEFT) reference: empty until the money is sent.
+  ['transaction_id', 'Transaction ID', false], // optional
   ['settlement', 'Final Settlement Amount'],
   ['sale_amount', 'Total Sale Amount'],
   ['return_amount', 'Total Sale Return Amount'],
@@ -299,6 +301,9 @@ async function parsePayments(buffer) {
       live_status: get('live_status') ? get('live_status').toUpperCase() : null,
       listing_price: listing,
       payment_date,
+      // Sent to the bank (it has a Transaction ID); null when the file has
+      // no such column (an older format). Not saved: it decides is_paid.
+      transferred: at.transaction_id === undefined ? null : get('transaction_id') !== '',
       ...money,
       // Charges come negative in the file; kept as positive amounts.
       shipping_charge: Math.abs(money.shipping_charge),

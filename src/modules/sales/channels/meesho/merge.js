@@ -14,12 +14,16 @@ function mergeOrders(_existing, incoming) {
 // file marks them unpaid -- except one already paid, which keeps its paid
 // money and only takes the fresher live status.
 function mergePayments(existing, incoming, kind) {
-  return incoming.map((r) => {
+  return incoming.map(({ transferred, ...r }) => {
     const prev = existing.get(orderKey(r));
     if (kind === 'upcoming' && prev?.is_paid) {
       return { ...prev, live_status: r.live_status ?? prev.live_status };
     }
-    return { ...r, is_paid: kind === 'paid' };
+    // A Paid file's row is paid once Meesho has sent the money: it has a
+    // Transaction ID. Without one (payment date set, transfer not done yet)
+    // it stays unpaid, as in Meesho's Completed payments. A file with no
+    // Transaction ID column (older format): paid.
+    return { ...r, is_paid: kind === 'paid' && transferred !== false };
   });
 }
 
