@@ -51,11 +51,21 @@ test('the Ads cost file as .xlsx, any sheet name, two-line headers too', async (
   }
 });
 
-test('the same charge twice in one file is a skipped row', async () => {
-  const { ads, bad } = await parseAds(csv([...ROWS, ROWS[0]]), 'Ads.csv');
-  assert.equal(ads.length, 3);
-  assert.equal(bad.length, 1);
-  assert.match(bad[0].reason, /twice/);
+test('the same ad day + campaign + deduction date twice: separate charges, added up', async () => {
+  // As in Meesho's August file: 8 Aug listed as 1.04 and again as 135.58,
+  // both cut on 27 Aug (the payment shows the sum).
+  const { ads, bad } = await parseAds(
+    csv([
+      ['2026-08-08', '2026-08-27', '24750513', '0.88', '0', '-0.88', '-0.16', '-1.04'],
+      ['2026-08-08', '2026-08-27', '24750513', '114.9', '0', '-114.9', '-20.68', '-135.58'],
+    ]),
+    'Ads.csv'
+  );
+  assert.deepEqual(bad, []);
+  assert.equal(ads.length, 1);
+  assert.equal(ads[0].total_cost, 13662);
+  assert.equal(ads[0].ad_cost, 11578);
+  assert.equal(ads[0].gst, 2084);
 });
 
 test('not an Ads cost file / in the wrong card: clear errors', async () => {
@@ -88,9 +98,11 @@ test('the same Ads cost file twice: 3 charges saved, not 6', async () => {
   // The real upload code against an in-memory table keyed like Postgres'.
   const rows = new Map();
   const k = (r) => [r.company_id, r.ad_date.toISOString().slice(0, 10), r.campaign_id, r.deduction_date.toISOString().slice(0, 10)].join('|');
+  const sameDate = (cond, d) => (cond && cond.not ? +cond.not !== +d : +cond === +d);
   const matches = (where) => (r) =>
     r.company_id === where.company_id &&
-    where.OR.some((o) => o.campaign_id === r.campaign_id && +o.ad_date === +r.ad_date && +o.deduction_date === +r.deduction_date);
+    (where.is_deducted === undefined || r.is_deducted === where.is_deducted) &&
+    where.OR.some((o) => o.campaign_id === r.campaign_id && +o.ad_date === +r.ad_date && sameDate(o.deduction_date, r.deduction_date));
   const db = {
     meesho_ad_charges: {
       count: async ({ where }) => [...rows.values()].filter(matches(where)).length,
@@ -125,6 +137,20 @@ test('the same Ads cost file twice: 3 charges saved, not 6', async () => {
   assert.equal(again.new_rows, 0);
   await uploadAds(53, 1, file, { preview: false });
   assert.equal(rows.size, 3);
+  // Meesho moves a charge not cut yet to another date: the old plan goes.
+  const plan = (deduction) => ({
+    originalname: 'Ads_cost_Dec.csv',
+    buffer: csv([['2026-12-02', deduction, '99', '48.82', '0', '-48.82', '-8.79', '-57.61']]),
+  });
+  await uploadAds(53, 1, plan('2099-12-04'), { preview: false });
+  assert.equal(rows.size, 4);
+  await uploadAds(53, 1, plan('2099-12-07'), { preview: false });
+  assert.equal(rows.size, 4);
+  const dec = [...rows.values()].filter((r) => r.campaign_id === '99');
+  assert.deepEqual(dec.map((r) => r.deduction_date.toISOString().slice(0, 10)), ['2099-12-07']);
+  // A charge already cut is never removed that way.
+  await uploadAds(53, 1, { ...file, buffer: csv([['2026-11-23', '2026-11-28', '28175855', '1', '0', '-1', '0', '-1']]) }, { preview: false });
+  assert.equal(rows.size, 5);
   // A payment file in this card is refused, before saving.
   await assert.rejects(uploadAds(53, 1, { originalname: 'PREVIOUS_PAYMENT_x.xlsx', buffer: Buffer.from('') }, { preview: true }), /Paid/);
 });

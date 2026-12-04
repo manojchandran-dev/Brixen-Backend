@@ -75,6 +75,21 @@ const adsWhere = (company_id, ads) => ({
   OR: ads.map((a) => ({ ad_date: toDate(a.ad_date), campaign_id: a.campaign_id, deduction_date: toDate(a.deduction_date) })),
 });
 
+// Not-yet-cut charges for the same ad day + campaign as [ads] but another
+// deduction date (null when there are no ads).
+const movedAdsWhere = (company_id, ads) =>
+  ads.length
+    ? {
+        company_id,
+        is_deducted: false,
+        OR: ads.map((a) => ({
+          ad_date: toDate(a.ad_date),
+          campaign_id: a.campaign_id,
+          deduction_date: { not: toDate(a.deduction_date) },
+        })),
+      }
+    : null;
+
 // Uploading the same file again never duplicates: each table's key is the
 // order no (or the ad charge's date + campaign + deduction date), a key
 // repeated inside one file is a skipped row (see parse.js), and a save
@@ -170,8 +185,12 @@ async function uploadPayments(company_id, user_id, file, { kind, preview }) {
 }
 
 // Saves ad charges in a transaction: replaces the saved rows with the same
-// keys (never adds a second copy), marked by mergeAds for [kind].
+// keys (never adds a second copy), marked by mergeAds for [kind]. A charge
+// not cut yet whose deduction date Meesho has since moved (the same ad day +
+// campaign now has another date) is a stale plan: it is removed too.
 async function saveAds(tx, company_id, ads, kind) {
+  const moved = movedAdsWhere(company_id, ads);
+  if (moved) await tx.meesho_ad_charges.deleteMany({ where: moved });
   const where = adsWhere(company_id, ads);
   const saved = await tx.meesho_ad_charges.findMany({ where });
   const existing = new Map(saved.map((r) => fromDb('ads', r)).map((r) => [adKey(r), r]));

@@ -317,13 +317,15 @@ async function parsePayments(buffer) {
 
 // An ads cost table (the payment workbook's 'Ads Cost' sheet, or Meesho's
 // own Ads cost file) -> ad charge rows; bad rows go to [bad]. A charge is
-// keyed by ad day + campaign + deduction date: twice in one table is a bad row.
+// keyed by ad day + campaign + deduction date. Meesho can list the same key
+// more than once in one table (separate charges for that day, all cut on
+// that date), so those rows are added together, never skipped.
 function adsFromTable(table, sheet, bad) {
   const ah = headerRow(table, 'Deduction Duration');
   if (ah < 0) throw new ChannelError(`The '${sheet}' table has no 'Deduction Duration' header`);
   const aat = locateExact(table[ah], AD_COLUMNS, `The '${sheet}' table`);
   const ads = [];
-  const seenAd = new Set();
+  const byKey = new Map();
   table.slice(ah + 1).forEach((r, i) => {
     const line = ah + i + 2;
     const get = (k) => String(r[aat[k]] ?? '').trim();
@@ -339,15 +341,20 @@ function adsFromTable(table, sheet, bad) {
     const campaign_id = get('campaign_id');
     if (!campaign_id) return fail('Campaign ID is empty');
     const key = `${ad_date}|${campaign_id}|${deduction_date}`;
-    if (seenAd.has(key)) return fail('Same ad day, campaign and deduction date appear twice');
     const money = {};
     for (const k of ['ad_cost', 'credits', 'cost_after_credits', 'gst', 'total_cost']) {
       money[k] = paise(get(k));
       if (money[k] === undefined) return fail(`${k.replace(/_/g, ' ')} "${get(k)}" isn't a number`);
       money[k] = Math.abs(money[k]); // amounts are negative in the file
     }
-    seenAd.add(key);
-    ads.push({ ad_date, campaign_id, deduction_date, ...money });
+    const prev = byKey.get(key);
+    if (prev) {
+      for (const k of Object.keys(money)) prev[k] += money[k];
+      return;
+    }
+    const row = { ad_date, campaign_id, deduction_date, ...money };
+    byKey.set(key, row);
+    ads.push(row);
   });
   return ads;
 }
