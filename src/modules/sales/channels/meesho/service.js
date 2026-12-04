@@ -12,6 +12,7 @@ const {
 } = require('./parse');
 const { orderKey, adKey, mergeOrders, mergePayments, mergeAds } = require('./merge');
 const { buildReport, joinOrders, listOrders } = require('./report');
+const { suggestUploads } = require('./suggest');
 
 // Meesho uploads and report for one company. An upload is parsed, then (unless
 // it's a preview) merged with what's saved and written in one transaction:
@@ -431,7 +432,44 @@ async function lastUploads(company_id) {
   return Object.fromEntries(entries);
 }
 
+// What to upload next (see suggest.js). today: the app's own date
+// (YYYY-MM-DD); the server's UTC date if missing.
+async function suggestions(company_id, today) {
+  const [orders, payments, ads, gst, uploads] = await Promise.all([
+    prisma.meesho_orders.findMany({
+      where: { company_id },
+      select: { sub_order_no: true, order_date: true, status_raw: true, is_ad: true, sale_price: true },
+    }),
+    prisma.meesho_order_payments.findMany({
+      where: { company_id },
+      select: { sub_order_no: true, order_date: true, live_status: true, is_ad: true, is_paid: true, payment_date: true },
+    }),
+    prisma.meesho_ad_charges.findMany({
+      where: { company_id },
+      select: { ad_date: true, deduction_date: true, is_deducted: true },
+    }),
+    prisma.meesho_gst_sales.findMany({
+      where: { company_id },
+      select: { order_date: true, gst_kind: true },
+    }),
+    lastUploads(company_id),
+  ]);
+  const dates = (r) => {
+    for (const k of ['order_date', 'payment_date', 'ad_date', 'deduction_date']) if (k in r) r[k] = day(r[k]);
+    return r;
+  };
+  return suggestUploads({
+    orders: orders.map((r) => dates({ ...r, sale_price: 0 })),
+    payments: payments.map((r) => dates({ ...r })),
+    ads: ads.map((r) => dates({ ...r })),
+    gst: gst.map((r) => dates({ ...r })),
+    uploads,
+    today: /^\d{4}-\d{2}-\d{2}$/.test(today ?? '') ? today : new Date().toISOString().slice(0, 10),
+  });
+}
+
 module.exports = {
+  suggestions,
   uploadOrders,
   uploadPayments,
   uploadAds,

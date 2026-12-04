@@ -162,6 +162,11 @@ router.get(
 );
 
 router.get(
+  '/:channel/suggestions',
+  asyncHandler(async (req, res) => success(res, await channelOf(req).suggestions(companyOf(req), req.query.today)))
+);
+
+router.get(
   '/:channel/uploads',
   asyncHandler(async (req, res) => success(res, await channelOf(req).lastUploads(companyOf(req))))
 );

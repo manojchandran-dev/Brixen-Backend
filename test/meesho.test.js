@@ -54,6 +54,9 @@ test('status mapping never guesses', () => {
   assert.equal(statusOf('RTO_COMPLETE'), 'RTO');
   assert.equal(statusOf('Ready to ship'), 'Shipped');
   assert.equal(statusOf('LOST'), 'Needs check');
+  // Delivered, then sent back by the customer: not unknown any more.
+  assert.equal(statusOf('RETURN'), 'Returned');
+  assert.equal(statusOf('Customer return'), 'Returned');
 });
 
 test('file names tell paid from upcoming', () => {
@@ -160,4 +163,30 @@ test('paid file before the upcoming one gives the same report', { skip: !haveFil
   await b.uploadPayments(upcomingFile, 'upcoming');
   await b.uploadPayments(paidFile, 'paid');
   assert.deepEqual(a.report().kpis, b.report().kpis);
+});
+
+test('products: one row per SKU, clean name, counts by status, filter in the list', () => {
+  const { listOrders } = require('../src/modules/sales/channels/meesho/report');
+  const order = (no, sku, name, status, extra = {}) => ({
+    sub_order_no: no, order_date: '2026-11-20', product_name: name, sku, status_raw: status, sale_price: 30000, is_ad: false, ...extra,
+  });
+  const orders = [
+    order('1_1', 'A', 'Shorts – Pack of 6', 'DELIVERED', { is_ad: true }),
+    order('2_1', 'A', 'Shorts ? Pack of 6', 'DELIVERED'),
+    order('3_1', 'A', 'Shorts ? Pack of 6', 'CANCELLED'),
+    order('4_1', 'B', 'T-Shirt Set', 'RETURN'),
+  ];
+  const r = buildReport({ orders });
+  assert.equal(r.status_counts.Returned, 1);
+  assert.equal(r.status_counts['Needs check'], undefined);
+  assert.equal(r.products.length, 2);
+  const [a, b] = r.products;
+  assert.equal(a.product, 'Shorts – Pack of 6'); // not the "?" spelling
+  assert.deepEqual([a.orders, a.delivered, a.cancelled, a.ad_orders, a.sale_value], [3, 2, 1, 1, 600]);
+  assert.equal(b.returned, 1);
+  assert.ok(r.orders.every((o) => !o.product.includes('?')));
+  const { joinOrders } = require('../src/modules/sales/channels/meesho/report');
+  const page = listOrders(joinOrders(orders, []), { product: 'A', today: '2026-11-20' });
+  assert.equal(page.total, 3);
+  assert.deepEqual(page.products.map((p) => [p.key, p.orders]), [['A', 3], ['B', 1]]);
 });

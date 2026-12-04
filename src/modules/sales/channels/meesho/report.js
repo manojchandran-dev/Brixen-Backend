@@ -10,9 +10,15 @@ const STATUS = {
   RTO: 'RTO',
   RTO_COMPLETE: 'RTO',
   RTO_INITIATED: 'RTO',
+  // Delivered, then sent back by the customer (RTO never reached them).
+  RETURN: 'Returned',
+  RETURNED: 'Returned',
+  CUSTOMER_RETURN: 'Returned',
+  RETURN_INITIATED: 'Returned',
+  RETURN_COMPLETE: 'Returned',
 };
 
-// A raw Meesho status -> Delivered / Shipped / Cancelled / RTO, or
+// A raw Meesho status -> Delivered / Shipped / Cancelled / RTO / Returned, or
 // "Needs check" for anything not known (shown, never guessed).
 function statusOf(raw) {
   if (!raw) return 'Needs check';
@@ -43,7 +49,7 @@ function joinOrders(orders, payments, gst = []) {
   const byNo = new Map();
   for (const o of orders) byNo.set(o.sub_order_no, { o });
   for (const p of payments) byNo.set(p.sub_order_no, { ...byNo.get(p.sub_order_no), p });
-  return [...byNo.entries()].map(([sub_order_no, { o, p }]) => {
+  const rows = [...byNo.entries()].map(([sub_order_no, { o, p }]) => {
     // The payment file's live status is fresher than the Orders file.
     const status = statusOf(p?.live_status ?? o?.status_raw);
     const payment = paymentOf(status, p);
@@ -67,6 +73,18 @@ function joinOrders(orders, payments, gst = []) {
       in_orders_file: Boolean(o),
     };
   });
+  // One name per product (SKU), the clean spelling.
+  const names = new Map();
+  for (const r of rows) {
+    const k = productKey(r);
+    if (!names.has(k)) names.set(k, []);
+    names.get(k).push(r);
+  }
+  for (const list of names.values()) {
+    const name = productName(list);
+    for (const r of list) if (name) r.product = name;
+  }
+  return rows;
 }
 
 // The GST report: tax on sales and returns, by GST rate and by state; null
@@ -159,7 +177,7 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
   const byDate = new Map();
   for (const r of rows) {
     if (!r.date) continue;
-    if (!byDate.has(r.date)) byDate.set(r.date, { date: r.date, Delivered: 0, Shipped: 0, Cancelled: 0, RTO: 0, 'Needs check': 0 });
+    if (!byDate.has(r.date)) byDate.set(r.date, { date: r.date, Delivered: 0, Shipped: 0, Cancelled: 0, RTO: 0, Returned: 0, 'Needs check': 0 });
     byDate.get(r.date)[r.status] += 1;
   }
 
@@ -171,6 +189,7 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
   });
 
   const statusCounts = { Delivered: delivered, Shipped: shipped, Cancelled: count('Cancelled'), RTO: rto.length };
+  if (count('Returned')) statusCounts.Returned = count('Returned');
   if (count('Needs check')) statusCounts['Needs check'] = count('Needs check');
 
   return {
@@ -207,6 +226,7 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
       list: rto.map((r) => ({ sub_order_no: r.sub_order_no, date: r.date, product: r.product, size: r.size, sale_price: rs(r.sale_price), is_ad: r.is_ad, state: r.state })),
     },
     ad_vs_normal: [typeRow('Ad orders', adOrders), typeRow('Normal orders', rows.filter((r) => !r.is_ad))],
+    products: byProduct(rows),
     gst: gstSummary(gst),
     // Every order, for app versions before the paged order list
     // (GET /:channel/orders). Newer apps don't read it.
@@ -233,7 +253,52 @@ function orderOut(r) {
   };
 }
 
-const STATUS_ORDER = ['Delivered', 'Shipped', 'Cancelled', 'RTO', 'Needs check'];
+const STATUS_ORDER = ['Delivered', 'Shipped', 'Cancelled', 'RTO', 'Returned', 'Needs check'];
+
+// The key an order's product is grouped by: its SKU, else its name.
+const productKey = (r) => r.sku || r.product || 'Unknown';
+
+// The name to show for a product: Meesho's files spell one SKU's name a
+// few ways (a .csv can turn "–" into "?"); the most used clean one wins.
+function productName(list) {
+  const n = new Map();
+  for (const r of list) if (r.product) n.set(r.product, (n.get(r.product) ?? 0) + 1);
+  const names = [...n.entries()].sort(
+    (a, b) => Number(a[0].includes('?')) - Number(b[0].includes('?')) || b[1] - a[1] || a[0].localeCompare(b[0])
+  );
+  // No clean spelling at all: " ? " between words was a dash.
+  return names[0]?.[0]?.replace(/ \? /g, ' – ') ?? null;
+}
+
+// One row per product (SKU): orders by status, sale value of the orders that
+// went out, and what Meesho pays for them; most orders first.
+function byProduct(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const k = productKey(r);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  return [...groups.entries()]
+    .map(([key, list]) => {
+      const c = (s) => list.filter((r) => r.status === s).length;
+      return {
+        sku: list.find((r) => r.sku)?.sku ?? null,
+        key,
+        product: productName(list),
+        orders: list.length,
+        delivered: c('Delivered'),
+        shipped: c('Shipped'),
+        cancelled: c('Cancelled'),
+        rto: c('RTO'),
+        returned: c('Returned'),
+        ad_orders: list.filter((r) => r.is_ad).length,
+        sale_value: rs(sum(list.filter((r) => r.status !== 'Cancelled'), (r) => r.sale_price)),
+        meesho_pays: rs(sum(list.filter((r) => MONEY_PAYMENTS.has(r.payment)), (r) => r.meesho_pays ?? 0)),
+      };
+    })
+    .sort((a, b) => b.orders - a.orders || (a.product ?? '').localeCompare(b.product ?? ''));
+}
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
 // YYYY-MM-DD n days before/after ymd.
@@ -245,7 +310,8 @@ function addDays(ymd, n) {
 
 // One page of the order list, newest first (order date, then order no).
 // query: offset, limit (1-100, default 10), search (order no / product /
-// state), status, payment, type (ad|normal), from/to (YYYY-MM-DD, both
+// state), status, payment, type (ad|normal), product (its key: the SKU),
+// from/to (YYYY-MM-DD, both
 // included) and today (the app's own date, for the Today / Week / Month
 // counts; the server's UTC date if missing).
 // Returns the page plus: total (matching orders), has_more, counts for the
@@ -267,6 +333,7 @@ function listOrders(rows, query = {}) {
         (r.state ?? '').toLowerCase().includes(q)) &&
       (!query.status || r.status === query.status) &&
       (!query.payment || r.payment === query.payment) &&
+      (!query.product || productKey(r) === query.product) &&
       (query.type !== 'ad' || r.is_ad) &&
       (query.type !== 'normal' || !r.is_ad)
   );
@@ -293,8 +360,10 @@ function listOrders(rows, query = {}) {
     },
     statuses,
     payments: [...new Set(rows.map((r) => r.payment))].sort(),
+    // For the filter sheet: every product, most orders first.
+    products: byProduct(rows).map((p) => ({ key: p.key, sku: p.sku, product: p.product, orders: p.orders })),
     orders: page.map(orderOut),
   };
 }
 
-module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders };
+module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders, byProduct };
