@@ -464,6 +464,8 @@ async function suggestions(company_id, today) {
     ads: ads.map((r) => dates({ ...r })),
     gst: gst.map((r) => dates({ ...r })),
     uploads,
+    // All of them: the app groups them by file.
+    limit: 50,
     today: /^\d{4}-\d{2}-\d{2}$/.test(today ?? '') ? today : new Date().toISOString().slice(0, 10),
   });
 }

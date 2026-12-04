@@ -190,3 +190,18 @@ test('products: one row per SKU, clean name, counts by status, filter in the lis
   assert.equal(page.total, 3);
   assert.deepEqual(page.products.map((p) => [p.key, p.orders]), [['A', 3], ['B', 1]]);
 });
+
+test('sizes: which sell most, labels tidied, orders without a size counted', () => {
+  const o = (no, size, status = 'DELIVERED') => ({
+    sub_order_no: no, order_date: '2026-11-20', product_name: 'Shorts', sku: 'A', size, status_raw: status, sale_price: 30000, is_ad: false,
+  });
+  const r = buildReport({
+    orders: [o('1_1', '2-3 Years'), o('2_1', '2-3 years '), o('3_1', '3-4 Years', 'RTO_COMPLETE'), o('4_1', null)],
+  });
+  assert.deepEqual(
+    r.by_size.sizes.map((s) => [s.size, s.orders, s.delivered, s.rto]),
+    [['2-3 Years', 2, 2, 0], ['3-4 Years', 1, 0, 1]]
+  );
+  assert.equal(r.by_size.missing, 1);
+  assert.deepEqual(r.products[0].sizes, [{ size: '2-3 Years', orders: 2 }, { size: '3-4 Years', orders: 1 }]);
+});

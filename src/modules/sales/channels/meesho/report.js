@@ -227,6 +227,9 @@ function buildReport({ orders = [], payments = [], ads = [], gst = [] }) {
     },
     ad_vs_normal: [typeRow('Ad orders', adOrders), typeRow('Normal orders', rows.filter((r) => !r.is_ad))],
     products: byProduct(rows),
+    // { sizes: [{ size, orders, delivered, rto, returned, cancelled,
+    // sale_value }], missing }: which sizes sell most.
+    by_size: bySize(rows),
     gst: gstSummary(gst),
     // Every order, for app versions before the paged order list
     // (GET /:channel/orders). Newer apps don't read it.
@@ -295,9 +298,46 @@ function byProduct(rows) {
         ad_orders: list.filter((r) => r.is_ad).length,
         sale_value: rs(sum(list.filter((r) => r.status !== 'Cancelled'), (r) => r.sale_price)),
         meesho_pays: rs(sum(list.filter((r) => MONEY_PAYMENTS.has(r.payment)), (r) => r.meesho_pays ?? 0)),
+        // Its sizes, most ordered first (orders without a size left out).
+        sizes: bySize(list).sizes.map((s) => ({ size: s.size, orders: s.orders })),
       };
     })
     .sort((a, b) => b.orders - a.orders || (a.product ?? '').localeCompare(b.product ?? ''));
+}
+
+// Sizes in Meesho's files vary in spacing and case ("2-3 years", "2-3 Years ").
+const sizeLabel = (s) => String(s).trim().replace(/\s+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Which sizes sell: one row per size (most ordered first) with how the
+// orders ended. Size is only in the Orders file: [missing] counts the orders
+// without one.
+function bySize(rows) {
+  const groups = new Map();
+  let missing = 0;
+  for (const r of rows) {
+    if (!r.size || !String(r.size).trim()) {
+      missing += 1;
+      continue;
+    }
+    const k = sizeLabel(r.size);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  const sizes = [...groups.entries()]
+    .map(([size, list]) => {
+      const c = (s) => list.filter((r) => r.status === s).length;
+      return {
+        size,
+        orders: list.length,
+        delivered: c('Delivered'),
+        rto: c('RTO'),
+        returned: c('Returned'),
+        cancelled: c('Cancelled'),
+        sale_value: rs(sum(list.filter((r) => r.status !== 'Cancelled'), (r) => r.sale_price)),
+      };
+    })
+    .sort((a, b) => b.orders - a.orders || b.delivered - a.delivered || a.size.localeCompare(b.size));
+  return { sizes, missing };
 }
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -366,4 +406,4 @@ function listOrders(rows, query = {}) {
   };
 }
 
-module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders, byProduct };
+module.exports = { buildReport, listOrders, gstSummary, statusOf, paymentOf, joinOrders, byProduct, bySize };
