@@ -73,9 +73,24 @@ test('the expenses page: totals, breakdown, months, ads, uncosted products', () 
     uncosted_orders: 1,
     returned_orders: 1,
     sold_orders: 2,
-      delivered_orders: 2,
+    delivered_orders: 2,
+    shipped_orders: 0,
+    rto_orders: 1,
+    cancelled_orders: 1,
+    // Orders 1 and 2 have payments: 300 + 0.
+    sales_paid: 300,
     returned_value: 300,
   });
+  // Each cost, by product: T-shirt only on the delivered piece; Packing
+  // (lost on return) on the delivered and the RTO piece.
+  const tee = r.breakdown.find((b) => b.name === 'T-shirt');
+  assert.deepEqual(tee.products, [{ key: 'SKU1', product: 'Kids tee', each: 100, sold_pieces: 1, returned_pieces: 0, amount: 100 }]);
+  const packing = r.breakdown.find((b) => b.name === 'Packing');
+  assert.deepEqual(
+    packing.products.map((p) => [p.each, p.sold_pieces, p.returned_pieces, p.amount]),
+    [[5, 1, 1, 10]]
+  );
+  assert.equal(r.breakdown.find((b) => b.name === 'Ads').products, undefined);
   assert.deepEqual(r.breakdown.map((b) => [b.name, b.amount]), [
     ['T-shirt', 100],
     ['Packing', 10],

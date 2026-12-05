@@ -153,8 +153,35 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
   );
 
   // Where the money goes: each cost name, then the channel's charges and ads.
+  // Per cost name, the products it came from: pieces sold and returned
+  // (when the cost is lost on a return), the cost of one piece, the total.
   const byName = new Map();
-  for (const o of picked) for (const l of o.lines) byName.set(l.name, (byName.get(l.name) ?? 0) + l.amount);
+  const byNameProduct = new Map();
+  for (const o of picked) {
+    for (const l of o.lines) {
+      byName.set(l.name, (byName.get(l.name) ?? 0) + l.amount);
+      if (!byNameProduct.has(l.name)) byNameProduct.set(l.name, new Map());
+      const g = byNameProduct.get(l.name);
+      if (!g.has(o.key)) g.set(o.key, { key: o.key, orders: [], sold: 0, returned: 0, amount: 0, each: 0 });
+      const p = g.get(o.key);
+      p.orders.push(o);
+      if (RETURNED.has(o.status)) p.returned += o.quantity;
+      else p.sold += o.quantity;
+      p.amount += l.amount;
+      p.each = l.amount / o.quantity;
+    }
+  }
+  const itemProducts = (name) =>
+    [...(byNameProduct.get(name)?.values() ?? [])]
+      .map((p) => ({
+        key: p.key,
+        product: productName(p.orders) ?? p.key,
+        each: rs(p.each),
+        sold_pieces: p.sold,
+        returned_pieces: p.returned,
+        amount: rs(p.amount),
+      }))
+      .sort((a, b) => b.amount - a.amount || a.product.localeCompare(b.product));
   const productTotal = sum(picked, (o) => o.product_cost);
   const chargeTotal = sum(picked, (o) => o.charges ?? 0);
   const adTotal = sum(adRows, (a) => a.total_cost ?? 0);
@@ -214,10 +241,16 @@ function buildExpenses({ rows = [], ads = [], saved = [], query = {} }) {
       // the RTOs and returns would have brought.
       sold_orders: picked.filter((o) => !RETURNED.has(o.status)).length,
       delivered_orders: picked.filter((o) => o.status === 'Delivered').length,
+      shipped_orders: picked.filter((o) => o.status === 'Shipped').length,
+      rto_orders: picked.filter((o) => o.status === 'RTO').length,
+      // Cancelled orders in the range: no sale, no costs.
+      cancelled_orders: product || search ? 0 : rows.filter((r) => r.status === 'Cancelled' && inRange(r.date)).length,
+      // Sales of the orders whose payment is in (their charges are known).
+      sales_paid: rs(sum(picked.filter((o) => o.charges !== null), (o) => o.sale)),
       returned_value: rs(sum(picked, (o) => o.lost_sale)),
     },
     breakdown: [
-      ...[...byName.entries()].sort((a, b) => b[1] - a[1]).map(([name, p]) => ({ name, kind: 'product', amount: rs(p) })),
+      ...[...byName.entries()].sort((a, b) => b[1] - a[1]).map(([name, p]) => ({ name, kind: 'product', amount: rs(p), products: itemProducts(name) })),
       { name: 'Channel charges', kind: 'charges', amount: rs(chargeTotal) },
       ...(product ? [] : [{ name: 'Ads', kind: 'ads', amount: rs(adTotal) }]),
     ].filter((b) => b.amount > 0),
