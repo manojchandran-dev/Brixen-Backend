@@ -51,6 +51,11 @@ async function session(req, res, next) {
       return error(res, 'You can only access your own company', 403);
     }
   }
+  // A body company_id (even a blank one) is pinned to the token's company,
+  // so a service that reads it can never get anything else.
+  if (req.body && typeof req.body === 'object' && 'company_id' in req.body) {
+    req.body.company_id = user.company_id;
+  }
 
   // An employee's own login: their profile and attendance (/me), their menu,
   // and the modules their company admin granted them (each checked by

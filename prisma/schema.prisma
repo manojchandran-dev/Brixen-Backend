@@ -81,6 +81,9 @@ model companies {
   meesho_uploads          meesho_uploads[]
   meesho_gst_sales        meesho_gst_sales[]
   channel_product_costs   channel_product_costs[]
+  product_variants        product_variants[]
+  purchase_items          purchase_items[]
+  stock_movements         stock_movements[]
 }
 
 model users {
@@ -96,7 +99,7 @@ model users {
   // An employee's own login (user_type "employee"): which employee it is.
   // Set by the company admin from the employee's record.
   employee_id          Int?              @unique
-  employees            employees?        @relation(fields: [employee_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  employees            employees?        @relation(fields: [company_id, employee_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   // Signed in with an emailed temporary password: a new one must be set
   // before anything else (see session.middleware).
   must_change_password Boolean           @default(false)
@@ -107,6 +110,11 @@ model users {
   updated_at           DateTime          @default(now()) @db.Timestamp(6)
   refresh_tokens       refresh_tokens[]
   password_resets      password_resets[]
+
+  // employee_id is unique on its own; this pair is what the composite link
+  // to employees needs (an employee login belongs to its own company).
+  @@unique([company_id, employee_id])
+  @@index([company_id], map: "users_company_idx")
 }
 
 model password_resets {
@@ -137,6 +145,9 @@ model expense_categories {
   created_at  DateTime?  @default(now()) @db.Timestamp(6)
   updated_at  DateTime?  @default(now()) @db.Timestamp(6)
   expenses    expenses[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "expense_categories_company_idx")
 }
 
 model expenses {
@@ -144,9 +155,9 @@ model expenses {
   company_id         Int
   companies          companies          @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   category_id        String
-  expense_categories expense_categories @relation(fields: [category_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  expense_categories expense_categories @relation(fields: [company_id, category_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   unit_id            String?
-  units              units?             @relation(fields: [unit_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  units              units?             @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   title              String             @db.VarChar(200)
   amount             Decimal            @db.Decimal(12, 2)
   expense_date       DateTime?          @db.Date
@@ -155,6 +166,8 @@ model expenses {
   notes              String?
   created_at         DateTime?          @default(now()) @db.Timestamp(6)
   updated_at         DateTime?          @default(now()) @db.Timestamp(6)
+
+  @@index([company_id, expense_date], map: "expenses_company_date_idx")
 }
 
 model company_categories {
@@ -168,6 +181,8 @@ model company_categories {
   status      String?    @default("ACTIVE") @db.VarChar(20)
   created_at  DateTime?  @default(now()) @db.Timestamp(6)
   updated_at  DateTime?  @default(now()) @db.Timestamp(6)
+
+  @@index([company_id], map: "company_categories_company_idx")
 }
 
 model product_categories {
@@ -181,6 +196,9 @@ model product_categories {
   created_at  DateTime?  @default(now()) @db.Timestamp(6)
   updated_at  DateTime?  @default(now()) @db.Timestamp(6)
   products    products[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "product_categories_company_idx")
 }
 
 // What a company buys to make its products (Elastic, Thread, Buttons), as
@@ -197,6 +215,9 @@ model purchase_categories {
   created_at     DateTime?        @default(now()) @db.Timestamp(6)
   updated_at     DateTime?        @default(now()) @db.Timestamp(6)
   purchase_items purchase_items[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "purchase_categories_company_idx")
 }
 
 model units {
@@ -213,6 +234,7 @@ model units {
   products    products[]
 
   @@unique([company_id, unit])
+  @@unique([company_id, id])
 }
 
 model products {
@@ -226,11 +248,11 @@ model products {
   // size/colour's sku builds on it. See src/utils/productCode.js.
   product_code        String?             @db.VarChar(40)
   category_id         String?
-  product_categories  product_categories? @relation(fields: [category_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  product_categories  product_categories? @relation(fields: [company_id, category_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   gender              String              @db.VarChar(20)
   design_pattern      String?             @db.VarChar(100)
   unit_id             String?
-  units               units?              @relation(fields: [unit_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  units               units?              @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   color               String?             @db.VarChar(50)
   size                String?             @db.VarChar(50)
   cost_price          Decimal?            @db.Decimal(12, 2)
@@ -256,6 +278,7 @@ model products {
   piece_pays          piece_pays[]
 
   @@unique([company_id, product_code])
+  @@unique([company_id, id])
 }
 
 // A size/colour of a product ("M / Blue"), with its own code, prices and
@@ -266,8 +289,9 @@ model product_variants {
   id              String            @id @db.VarChar(16)
   deleted_at      DateTime?         @db.Timestamp(6)
   product_id      String
-  products        products          @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  products        products          @relation(fields: [company_id, product_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   company_id      Int
+  companies       companies         @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   size            String?           @db.VarChar(50)
   color           String?           @db.VarChar(50)
   // The size/colour's code, e.g. "C53-BILLASHORTS-S-BLUE": typed in, or
@@ -284,6 +308,7 @@ model product_variants {
   sale_items      sale_items[]
   stock_movements stock_movements[]
 
+  @@unique([company_id, id])
   @@index([product_id])
   @@index([company_id, sku])
 }
@@ -305,10 +330,10 @@ model employees {
   // Free text from before the Department master; kept for older records.
   department              String?                @db.VarChar(100)
   department_id           String?                @db.VarChar(16)
-  departments             departments?           @relation(fields: [department_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  departments             departments?           @relation(fields: [company_id, department_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   designation             String?                @db.VarChar(100)
   manager_id              Int?
-  manager                 employees?             @relation("EmployeeManager", fields: [manager_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  manager                 employees?             @relation("EmployeeManager", fields: [company_id, manager_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   reports                 employees[]            @relation("EmployeeManager")
   employment_type         String?                @db.VarChar(30)
   // SHIFT_RATE / HOURLY / WEEKLY / MONTHLY: paid `salary` per shift, hour,
@@ -336,6 +361,7 @@ model employees {
   piece_pays              piece_pays[]
 
   @@unique([company_id, employee_code])
+  @@unique([company_id, id])
 }
 
 // Company departments (Masters), picked on an employee. Soft-deleted.
@@ -350,6 +376,9 @@ model departments {
   created_at  DateTime?   @default(now()) @db.Timestamp(6)
   updated_at  DateTime?   @default(now()) @db.Timestamp(6)
   employees   employees[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "departments_company_idx")
 }
 
 // Piece-rate work (Masters), e.g. "T-shirt neck stitching" at 300 a piece.
@@ -367,6 +396,9 @@ model work_types {
   updated_at        DateTime?           @default(now()) @db.Timestamp(6)
   attendance_pieces attendance_pieces[]
   piece_pays        piece_pays[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "work_types_company_idx")
 }
 
 // One employee's attendance for one day (the company's local date). Shift-
@@ -377,7 +409,7 @@ model attendance {
   company_id  Int
   companies   companies           @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   employee_id Int
-  employees   employees           @relation(fields: [employee_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  employees   employees           @relation(fields: [company_id, employee_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   work_date   DateTime            @db.Date
   // When it was recorded, and that moment in the company's time zone.
   recorded_at DateTime            @default(now()) @db.Timestamp(6)
@@ -439,6 +471,9 @@ model customers {
   created_at DateTime? @default(now()) @db.Timestamp(6)
   updated_at DateTime? @default(now()) @db.Timestamp(6)
   sales      sales[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "customers_company_idx")
 }
 
 model sales {
@@ -447,7 +482,7 @@ model sales {
   companies          companies    @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   bill_date          DateTime?    @db.Date
   customer_id        String?
-  customers          customers?   @relation(fields: [customer_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  customers          customers?   @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   invoice_type       String?      @db.VarChar(30)
   bill_image_url     String?
   subtotal           Decimal      @db.Decimal(12, 2)
@@ -472,20 +507,23 @@ model sales {
   created_at         DateTime?    @default(now()) @db.Timestamp(6)
   updated_at         DateTime?    @default(now()) @db.Timestamp(6)
   sale_items         sale_items[]
+
+  @@unique([company_id, id])
+  @@index([company_id, bill_date], map: "sales_company_date_idx")
 }
 
 model sale_items {
   id               String            @id @db.VarChar(16)
   sale_id          String
-  sales            sales             @relation(fields: [sale_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  company_id       Int?
-  companies        companies?        @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  sales            sales             @relation(fields: [company_id, sale_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
+  company_id       Int
+  companies        companies         @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   product_id       String
-  products         products          @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  products         products          @relation(fields: [company_id, product_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   product_name     String            @db.VarChar(200)
   // The size/colour sold, when the product has variants.
   variant_id       String?
-  product_variants product_variants? @relation(fields: [variant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product_variants product_variants? @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   // "M / Blue" when the line was saved.
   variant_label    String?           @db.VarChar(110)
   price_type       String            @db.VarChar(20)
@@ -553,14 +591,17 @@ model support_tickets {
   // resolutions by this, not updated_at, which later edits move.
   resolved_at DateTime?                 @db.Timestamp(6)
   messages    support_ticket_messages[]
+
+  @@unique([company_id, id])
+  @@index([company_id], map: "support_tickets_company_idx")
 }
 
 model support_ticket_messages {
   id               String          @id @db.VarChar(16)
   ticket_id        String
-  support_tickets  support_tickets @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  company_id       Int?
-  companies        companies?      @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  support_tickets  support_tickets @relation(fields: [company_id, ticket_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
+  company_id       Int
+  companies        companies       @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   sender_name      String          @db.VarChar(150)
   is_support_reply Boolean         @default(false)
   text             String
@@ -576,14 +617,16 @@ model chat_conversations {
   companies  companies       @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   created_at DateTime        @default(now()) @db.Timestamp(6)
   messages   chat_messages[]
+
+  @@unique([company_id, id])
 }
 
 model chat_messages {
   id                 Int                @id @default(autoincrement())
   conversation_id    Int
-  chat_conversations chat_conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  company_id         Int?
-  companies          companies?         @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chat_conversations chat_conversations @relation(fields: [company_id, conversation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
+  company_id         Int
+  companies          companies          @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   sender_name        String             @db.VarChar(150)
   is_support         Boolean            @default(false)
   type               String             @default("text") @db.VarChar(10)
@@ -606,6 +649,8 @@ model notifications {
   is_read    Boolean    @default(false)
   created_at DateTime?  @default(now()) @db.Timestamp(6)
   updated_at DateTime?  @default(now()) @db.Timestamp(6)
+
+  @@index([company_id], map: "notifications_company_idx")
 }
 
 model push_notifications {
@@ -639,6 +684,7 @@ model push_notification_recipients {
   opened_at          DateTime?          @db.Timestamp(6)
 
   @@unique([notification_id, company_id])
+  @@index([company_id], map: "push_notification_recipients_company_idx")
 }
 
 model device_tokens {
@@ -649,6 +695,8 @@ model device_tokens {
   platform   String    @db.VarChar(20)
   created_at DateTime  @default(now()) @db.Timestamp(6)
   updated_at DateTime  @default(now()) @updatedAt @db.Timestamp(6)
+
+  @@index([company_id], map: "device_tokens_company_idx")
 }
 
 model announcements {
@@ -680,6 +728,7 @@ model announcement_views {
   viewed_at       DateTime      @default(now()) @db.Timestamp(6)
 
   @@unique([announcement_id, company_id])
+  @@index([company_id], map: "announcement_views_company_idx")
 }
 
 model refresh_tokens {
@@ -705,6 +754,7 @@ model activity_logs {
   created_at    DateTime @default(now()) @db.Timestamp(6)
 
   @@index([created_at])
+  @@index([company_id, created_at], map: "activity_logs_company_date_idx")
 }
 
 // ---------- Inventory ----------
@@ -735,20 +785,22 @@ model purchases {
   updated_at     DateTime?        @default(now()) @updatedAt @db.Timestamp(6)
   purchase_items purchase_items[]
 
+  @@unique([company_id, id])
   @@index([company_id, bill_date])
 }
 
 model purchase_items {
   id                   String               @id @db.VarChar(16)
   purchase_id          String
-  purchases            purchases            @relation(fields: [purchase_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  purchases            purchases            @relation(fields: [company_id, purchase_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   company_id           Int
+  companies            companies            @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   // A line is either a purchase category (raw material, no stock) or, on
   // older bills, a product (adds to its stock).
   purchase_category_id String?
-  purchase_categories  purchase_categories? @relation(fields: [purchase_category_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  purchase_categories  purchase_categories? @relation(fields: [company_id, purchase_category_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   product_id           String?
-  products             products?            @relation(fields: [product_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  products             products?            @relation(fields: [company_id, product_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   // The product's or purchase category's name when the line was saved.
   product_name         String               @db.VarChar(200)
   quantity             Int
@@ -759,6 +811,7 @@ model purchase_items {
   created_at           DateTime?            @default(now()) @db.Timestamp(6)
 
   @@index([purchase_id])
+  @@index([company_id], map: "purchase_items_company_idx")
 }
 
 // The stock ledger: one row per change, append-only (fix a mistake with an
@@ -766,11 +819,12 @@ model purchase_items {
 model stock_movements {
   id               Int               @id @default(autoincrement())
   company_id       Int
+  companies        companies         @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   product_id       String
-  products         products          @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  products         products          @relation(fields: [company_id, product_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   // The size/colour whose stock moved (null for a product without variants).
   variant_id       String?
-  product_variants product_variants? @relation(fields: [variant_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  product_variants product_variants? @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   // purchase | sale | adjustment
   type             String            @db.VarChar(20)
   // adjustments: opening | correction | damage | return | other
@@ -795,7 +849,7 @@ model employee_permissions {
   company_id  Int
   companies   companies @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   employee_id Int
-  employees   employees @relation(fields: [employee_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  employees   employees @relation(fields: [company_id, employee_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   module_id   String    @db.VarChar(16)
   modules     modules   @relation(fields: [module_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   view        Boolean   @default(false)
@@ -806,6 +860,7 @@ model employee_permissions {
   updated_at  DateTime? @default(now()) @db.Timestamp(6)
 
   @@unique([employee_id, module_id])
+  @@index([company_id], map: "employee_permissions_company_idx")
 }
 
 // One month's (or week's) salary generation for a company: a payslip per employee,
@@ -836,6 +891,7 @@ model payroll_runs {
   payslips     payslips[]
 
   @@unique([company_id, month])
+  @@unique([company_id, id])
 }
 
 // One employee's pay for a payroll run. [units] are shifts, pieces, hours
@@ -844,11 +900,11 @@ model payroll_runs {
 model payslips {
   id           String       @id @db.VarChar(16)
   run_id       String       @db.VarChar(16)
-  payroll_runs payroll_runs @relation(fields: [run_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  payroll_runs payroll_runs @relation(fields: [company_id, run_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
   company_id   Int
   companies    companies    @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   employee_id  Int
-  employees    employees    @relation(fields: [employee_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  employees    employees    @relation(fields: [company_id, employee_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   salary_type  String       @db.VarChar(20)
   rate         Decimal?     @db.Decimal(12, 2)
   units        Decimal      @default(0) @db.Decimal(12, 2)
@@ -867,6 +923,7 @@ model payslips {
 
   @@unique([run_id, employee_id])
   @@index([employee_id])
+  @@index([company_id], map: "payslips_company_idx")
 }
 
 // Piece-rate pay, entered after a sale: an employee, a work type (its rate),
@@ -878,12 +935,12 @@ model piece_pays {
   company_id   Int
   companies    companies  @relation(fields: [company_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   employee_id  Int
-  employees    employees  @relation(fields: [employee_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  employees    employees  @relation(fields: [company_id, employee_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   work_type_id String     @db.VarChar(16)
-  work_types   work_types @relation(fields: [work_type_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  work_types   work_types @relation(fields: [company_id, work_type_id], references: [company_id, id], onDelete: Restrict, onUpdate: NoAction)
   // COMBO: [quantity] combos of [product_id], each [combo_size] pieces.
   product_id   String?    @db.VarChar(16)
-  products     products?  @relation(fields: [product_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  products     products?  @relation(fields: [company_id, product_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   pay_date     DateTime   @db.Date
   unit         String     @default("PIECE") @db.VarChar(10)
   quantity     Int
